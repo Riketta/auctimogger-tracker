@@ -355,6 +355,11 @@ runs the specs with a plain Lua interpreter.
 - Every game API the addon touches is listed in a tier of
   `AuctiMoggerDatabase/Adapters/compat.lua`; the guard fails the build on an
   unlisted one.
+- A game API's name and shape are read from the client's generated API
+  documentation and its own call sites before an adapter uses it, never from
+  memory: the reagent index once waited on a `C_Item.GetItemInfoByID` that the
+  Forever client does not have, and read a table where the client answers
+  positionally.
 - A new file in the deployable folder goes into the TOC and into the server's
   embedded bundle (`crates/server/src/addon_bundle.rs`). A test fails until
   folder, TOC and bundle agree.

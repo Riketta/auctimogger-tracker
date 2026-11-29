@@ -1,10 +1,14 @@
 -- Specs for Adapters/reagents_game.lua (SPEC 7.12.6): the name resolver over
 -- the client's item cache, and the client's `Use:` label.
 --
--- `C_Item.GetItemInfoByID` is a fake with a name per id it holds and nil for
--- the rest, `C_Timer` a ticker the test ticks by hand, and `CreateFrame` an
--- event frame that records its registration and script. The stubs go into _G
--- with rawset: a spec file's own globals are private to it.
+-- `C_Item.GetItemInfo` is a fake shaped as the client documents it (the
+-- generated API documentation of build 1.60.1.70790): handed an item id, it
+-- answers positionally - the name, then a link - for an id it holds, and
+-- answers nothing for the rest. There is no `GetItemInfoByID` in the fake, as
+-- there is none on the Forever client. `C_Timer` is a ticker the test ticks by
+-- hand, and `CreateFrame` an event frame that records its registration and
+-- script. The stubs go into _G with rawset: a spec file's own globals are
+-- private to it.
 
 local Loader = require("spec.helpers.loader")
 
@@ -30,9 +34,13 @@ local function stubClient()
     asked = {}
     ticker = { ticks = 0, cancelled = 0, callback = nil }
     rawset(_G, "C_Item", {
-        GetItemInfoByID = function(itemID)
+        GetItemInfo = function(itemID)
             asked[#asked + 1] = itemID
-            return held[itemID] ~= nil and { name = held[itemID] } or nil
+            local name = held[itemID]
+            if name == nil then
+                return nil
+            end
+            return name, "|Hitem:" .. itemID .. "|h[" .. name .. "]|h", 2
         end,
     })
     rawset(_G, "C_Timer", {
@@ -182,14 +190,49 @@ describe("the client item index", function()
         assert.equals(0, #frames)
         assert.is_nil(ticker.callback)
         rawset(_G, "C_Item", {
-            GetItemInfoByID = function()
-                return { name = "X" }
+            GetItemInfo = function()
+                return "X"
             end,
         })
         rawset(_G, "C_Timer", nil)
         local index2 = Game.newIndex({ store = {} })
         index2:resolve("Second", market())
         assert.is_nil(ticker.callback, "no timer: no warm-up")
+    end)
+
+    it("reads through C_Item.GetItemInfo alone, which the Forever client documents", function()
+        -- The first in-game pass: the index waited on a GetItemInfoByID that
+        -- client lacks and stayed empty (SPEC 11, batch 11).
+        local index = Game.newIndex({ store = {}, batch = 2 })
+        assert.is_nil(C_Item.GetItemInfoByID)
+        assert.is_nil(index:resolve("Tenth Item", market()))
+        assert.is_not_nil(ticker.callback, "the warm-up starts without GetItemInfoByID")
+        drain(index)
+        assert.equals(3, index:resolve("second item", market()), "the name is the first of the positional answer")
+    end)
+
+    it("takes a ticker the client hands out as an object, not only as a table", function()
+        local object = setmetatable({}, {
+            __index = {
+                Cancel = function(self)
+                    self.cancelled = (self.cancelled or 0) + 1
+                end,
+            },
+        })
+        rawset(_G, "C_Timer", {
+            NewTicker = function(_, callback)
+                ticker.callback = callback
+                return object
+            end,
+        })
+        local index = Game.newIndex({ store = {}, batch = 10 })
+        index:resolve("Anything", market())
+        assert.is_not_nil(ticker.callback, "the object is kept as the ticker")
+        ticker.callback() -- ids 1 and 3: the held one indexed, the other queued again
+        ticker.callback() -- the one retry pass
+        assert.is_nil(object.cancelled, "still running")
+        ticker.callback() -- nothing left: stopped
+        assert.equals(1, object.cancelled, "stopped through the object's own Cancel")
     end)
 
     it("chains with the feed's names through the service", function()

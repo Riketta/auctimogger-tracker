@@ -9,7 +9,10 @@ A.Core.Reagents = A.Core.Reagents or {}
 -- own block, a `Use: Teaches you how to <verb> <name>.` line and, right after
 -- it, the reagents as plain text: `Bolt of Runecloth (7), Ironweb Spider Silk
 -- (2), Rugged Leather (4), Rune Thread` - a bare name is one unit (SPEC,
--- Appendix A). Names, never ids, so every piece is resolved through an
+-- Appendix A). The crafted item may carry a `Use:` line of its own above the
+-- recipe's - a potion's effect - so every `Use:` line is tried, and the
+-- recipe's is the first followed by a line that resolves. Names, never ids, so
+-- every piece is resolved through an
 -- `AmdbNameResolver`; a piece that resolves to nothing is merged with the
 -- next, which is how a name with a comma inside survives. At least one piece
 -- must resolve, or the source answers nil: a line that merely follows `Use:`
@@ -41,20 +44,35 @@ local function trim(text)
     return (type(text) == "string" and text or ""):match("^%s*(.-)%s*$")
 end
 
---- The `Use:` line: its index and the trigger text after the label, or nil.
+--- Every `Use:` line in order, with the trigger text after the label. A
+--- crafted item can carry one of its own above the recipe's - a potion's
+--- effect, a device's - so the recipe's is not always the first.
 ---@param lines string[]
 ---@param label string
----@return integer|nil index
----@return string|nil trigger
-local function findUse(lines, label)
+---@return table[] uses `{ index, trigger }`, ascending
+local function useLines(lines, label)
+    local out = {}
     local width = #label
     for index = 1, #lines do
         local text = trim(lines[index])
         if text:sub(1, width) == label then
-            return index, trim(text:sub(width + 1))
+            out[#out + 1] = { index = index, trigger = trim(text:sub(width + 1)) }
         end
     end
-    return nil, nil
+    return out
+end
+
+--- How many of the resolved pieces name an item.
+---@param reagents AmdbReagent[]
+---@return integer resolved
+local function resolvedCount(reagents)
+    local resolved = 0
+    for index = 1, #reagents do
+        if reagents[index].item ~= nil then
+            resolved = resolved + 1
+        end
+    end
+    return resolved
 end
 
 --- The first non-blank line after the first blank line: where a recipe
@@ -151,22 +169,22 @@ function TooltipSource:lookup(query, market)
     if lines == nil or #lines == 0 or market == nil then
         return nil
     end
-    local useIndex, trigger = findUse(lines, self.useLabel)
-    if useIndex == nil then
-        return nil
-    end
-    local reagentLine = lines[useIndex + 1]
-    if trim(reagentLine) == "" then
-        return nil
-    end
-    local reagents = resolvePieces(pieces(reagentLine), self.resolver, market)
-    local resolved = 0
-    for index = 1, #reagents do
-        if reagents[index].item ~= nil then
-            resolved = resolved + 1
+    -- Every `Use:` line in turn: the reagent line is the first one after a
+    -- `Use:` whose pieces resolve. The crafted item's own `Use:` (a potion's
+    -- effect) is followed by a requirement line, which names nothing and is
+    -- passed over; the first in-game potion showed the first `Use:` taken.
+    local reagents, trigger = nil, nil
+    for _, use in ipairs(useLines(lines, self.useLabel)) do
+        local reagentLine = lines[use.index + 1]
+        if trim(reagentLine) ~= "" then
+            local tried = resolvePieces(pieces(reagentLine), self.resolver, market)
+            if resolvedCount(tried) > 0 then
+                reagents, trigger = tried, use.trigger
+                break
+            end
         end
     end
-    if resolved == 0 then
+    if reagents == nil then
         return nil
     end
 

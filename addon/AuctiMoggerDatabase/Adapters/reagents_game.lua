@@ -5,12 +5,18 @@ local ADDON, A = ...
 -- own `Use:` label.
 --
 -- The feed's `names` section answers most names. This index covers the rest:
--- on the first miss for a market it warms itself to that market's items in
--- the background - every tick a batch of ids through `C_Item.GetItemInfoByID`,
--- which makes the client request an item it does not hold yet, and
+-- on the first miss for a market it warms itself to that market's items in the
+-- background - every tick a batch of ids through `C_Item.GetItemInfo`, which
+-- makes the client request an item it does not hold yet, and
 -- `GET_ITEM_INFO_RECEIVED` indexes each name as it arrives. One warm-up per
 -- market per session; a client without `C_Item` gets an index that resolves
 -- nothing and starts nothing. Only reads: no auction house, nothing protected.
+--
+-- `C_Item.GetItemInfo(itemID)` is the function both flavors document (the
+-- generated API documentation of build 1.60.1.70790 and the retail one): it
+-- answers positionally, the name first, and answers nothing for an item it
+-- does not hold yet. There is no `GetItemInfoByID` on the Forever client - the
+-- first in-game pass found the index waiting on it (SPEC 11, batch 11).
 
 -- Wiring invariant of the TOC order, failed loudly rather than at the first call.
 assert(
@@ -48,14 +54,15 @@ local DEFAULT_BATCH = 40
 local DEFAULT_INTERVAL = 0.25
 local RETRY_PASSES = 1
 
---- The client's item info reader, when it has one.
----@return (fun(itemID: integer): table)|nil read
+--- The client's item info reader, when it has one: `C_Item.GetItemInfo`,
+--- handed an item id.
+---@return (fun(itemID: integer): string)|nil read answers the name first
 local function itemReader()
     local namespace = C_Item
     if type(namespace) ~= "table" then
         return nil
     end
-    local read = namespace.GetItemInfoByID
+    local read = namespace.GetItemInfo
     return type(read) == "function" and read or nil
 end
 
@@ -72,7 +79,9 @@ local function startTimer(interval, callback)
     end
     if type(namespace.NewTicker) == "function" then
         local ok, ticker = pcall(namespace.NewTicker, interval, callback)
-        if ok and type(ticker) == "table" then
+        -- The client hands out a callback object: userdata in game, a table in
+        -- the specs.
+        if ok and (type(ticker) == "table" or type(ticker) == "userdata") then
             return ticker
         end
     end
@@ -130,7 +139,9 @@ function Game.newIndex(deps)
 end
 
 --- Indexes one id if the client holds its name; true when it does. The read
---- itself makes the client request an item it does not hold yet.
+--- itself makes the client request an item it does not hold yet. The answer
+--- is positional, the name first; an item the client does not hold answers
+--- nothing.
 ---@param itemID integer
 ---@return boolean named
 function Index:read(itemID)
@@ -138,11 +149,10 @@ function Index:read(itemID)
     if read == nil then
         return false
     end
-    local ok, info = pcall(read, itemID)
-    if not ok or type(info) ~= "table" then
+    local ok, name = pcall(read, itemID)
+    if not ok then
         return false
     end
-    local name = rawget(info, "name")
     if issecretvalue and issecretvalue(name) then
         return false
     end

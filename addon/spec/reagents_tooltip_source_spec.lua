@@ -20,6 +20,10 @@ local NAMES = {
     [14052] = "Rugged Leather",
     [14341] = "Rune Thread",
     [14055] = "Spider, Ironweb Silk",
+    [2450] = "Swiftness Potion",
+    [2452] = "Swiftthistle",
+    [2453] = "Briarthorn",
+    [2428] = "Empty Vial",
 }
 
 ---@type table a market reduced to its names
@@ -40,6 +44,20 @@ local DUMP = {
     "Use: Teaches you how to sew Runecloth Shoulders.",
     "Bolt of Runecloth (7), Ironweb Spider Silk (2), Rugged Leather (4), Rune Thread",
     "Requires Tailoring (260)",
+}
+
+-- The second in-game fixture (SPEC, Appendix A): a potion, whose crafted item
+-- carries a `Use:` line of its own above the recipe's. The first `Use:` taken,
+-- the reagent line read as `Requires Level 5`, the block never showed.
+local POTION = {
+    "Recipe: Swiftness Potion",
+    "",
+    "Swiftness Potion",
+    "Use: Increases run speed by 50% for 15 sec.",
+    "Requires Level 5",
+    "Use: Teaches you how to make a Swiftness Potion.",
+    "Swiftthistle, Briarthorn, Empty Vial",
+    "Requires Alchemy (60)",
 }
 
 ---@param lines string[]|nil
@@ -140,6 +158,43 @@ describe("TooltipSource", function()
             "Use: Teaches you how to sew Runecloth Shoulders.",
             "Requires Tailoring (260)",
         }))
+    end)
+
+    it("reads the potion: the recipe's Use: line is the second, under the crafted item's own", function()
+        local recipe = must(POTION)
+        assert.equals(2450, recipe.crafted, "the line after the blank one")
+        assert.equals("Swiftness Potion", recipe.craftedName)
+        assert.same({
+            { name = "Swiftthistle", qty = 1, item = 2452 },
+            { name = "Briarthorn", qty = 1, item = 2453 },
+            { name = "Empty Vial", qty = 1, item = 2428 },
+        }, recipe.reagents)
+    end)
+
+    it("passes over every Use: line whose next line names nothing", function()
+        -- The crafted item's Use: over a requirement line, and a recipe whose
+        -- reagent line resolves nothing: no recipe.
+        assert.is_nil(lookup({
+            "Recipe: Mystery",
+            "",
+            "Mystery",
+            "Use: Does something.",
+            "Requires Level 5",
+            "Use: Teaches you how to make Mystery.",
+            "Mystery Dust",
+        }))
+        -- The crafted item's Use: is tried first and takes nothing from the
+        -- recipe's own line: a quantity suffix on a requirement is not a reagent.
+        local recipe = must({
+            "Recipe: Bolt of Runecloth",
+            "",
+            "Bolt of Runecloth",
+            "Use: Wraps you in cloth.",
+            "Requires Tailoring (260)",
+            "Use: Teaches you how to tailor Bolt of Runecloth.",
+            "Bolt of Runecloth (1)",
+        })
+        assert.same({ { name = "Bolt of Runecloth", qty = 1, item = 14048 } }, recipe.reagents)
     end)
 
     it(

@@ -1572,7 +1572,11 @@ AuctiMoggerTrackerFeed)`. Said once, at load; no slot can be named.
 
 ### 7.12 Reagents subsystem
 
-**Status: implemented (batch 10); not yet seen in game.** What a recipe costs in
+**Status: implemented (batch 10); seen in game once (batch 11)** — the first
+hover of a recipe item showed no block, because the slot's feed predated the
+sections and the fallback index waited on an API the Forever client lacks;
+the reader is fixed, a feed with the sections has not been hovered yet. What a
+recipe costs in
 reagents, at the latest p05, next to the tooltip's own numbers — on a recipe
 item (`Pattern: …`, anywhere the game shows one) from the tooltip's text, and
 on a crafted item from the recipe book. It is a hexagonal island: the core
@@ -1681,17 +1685,22 @@ Pure. Input: `query.lines` (nil → nil). `useLabel` is the client's `Use:`
 string as the adapter read it (`USE_COLON` where the client has the global,
 else the literal `Use:`).
 
-1. The `Use:` line: the first line that starts with the label after trimming;
-   none → nil. What follows the label is the trigger text.
-2. The reagent line is the next line; blank or absent → nil (a summon toy's
-   `Use:` has no reagents).
-3. Pieces: split on `", "`. A piece `name (n)` is name and n; a piece without
-   that suffix is a name with qty 1. Names are trimmed.
+1. Every `Use:` line in ascending order: the first line that starts with the
+   label after trimming, then the next, and so on. A crafted item can carry
+   a `Use:` of its own above the recipe's — a potion's effect (Appendix A,
+   the second fixture) — so the recipe's is not always the first. What
+   follows the label is the trigger text.
+2. For each, the reagent line is the next line; blank or absent → that
+   `Use:` is passed over (a summon toy's `Use:` has no reagents).
+3. Pieces of that line: split on `", "`. A piece `name (n)` is name and n; a
+   piece without that suffix is a name with qty 1. Names are trimmed.
 4. Resolution through the resolver, in order. A piece that resolves to
    nothing is merged with the next piece (`", "` rejoined) and tried again,
    until it resolves or the pieces end — a name with a comma inside survives.
-   **At least one piece must resolve**, or the source answers nil: a line
-   that merely follows `Use:` is not a recipe.
+   **At least one piece must resolve**, or that `Use:` is passed over too:
+   a line that merely follows `Use:` is not a recipe (`Requires Level 5`
+   names nothing). The first `Use:` whose line resolves is the recipe's; if
+   none does, the source answers nil.
 5. The crafted item: the first non-blank line after the first blank line
    (line 3 of the dump in Appendix A — locale-independent); when that
    resolves to nothing, the trigger text's suffix after `Teaches you how to
@@ -1720,10 +1729,15 @@ The game index (`Adapters/reagents_game.lua`) is the fallback resolver: the
 composition root chains `FeedNames` first, the game index second
 (`Reagents.chain`). On its first miss for a market the adapter starts a
 warm-up for that market's ids (`items` and `commodities`, minus the ids the
-feed already named): every 250 ms, 40 ids through `C_Item.GetItemInfoByID` —
-a call on an uncached item requests it — and `GET_ITEM_INFO_RECEIVED` adds
-each arriving name. One warm-up per market per session; a client without
-`C_Item` gets an index that resolves nothing and starts nothing.
+feed already named): every 250 ms, 40 ids through `C_Item.GetItemInfo(itemID)`
+— the function both flavors document (the generated API documentation of
+build 1.60.1.70790 has `GetItemInfo` and `GetItemInfoInstant` alone; there is
+no `GetItemInfoByID` on the Forever client). It answers positionally, the
+name first, and nothing for an item the client does not hold yet — a call
+requests it — and `GET_ITEM_INFO_RECEIVED` (`itemID, success`) adds each
+arriving name. `C_Timer.NewTicker` hands out a callback object (userdata in
+game), kept as the ticker. One warm-up per market per session; a client
+without `C_Item` gets an index that resolves nothing and starts nothing.
 
 #### 7.12.7 Rows
 
@@ -1917,11 +1931,17 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   `SLASH_AMDB2`): a new one is listed there with its reason, never in the
   event tiers.
 - The reagents subsystem's game surface joins the three lists in the change
-  that uses it (§7.12): `C_Item.GetItemInfoByID`, `C_Item.GetItemInfo`,
-  `C_TooltipInfo` (`GetHyperlink`, the script path's lines), `C_Timer` and
-  `USE_COLON` as optional globals; `GET_ITEM_INFO_RECEIVED` as an optional
-  event. `Core/reagents/` is held to the empty allowlist like the rest of
-  `Core/`.
+  that uses it (§7.12): `C_Item.GetItemInfo`, `C_TooltipInfo`
+  (`GetHyperlink`, the script path's lines), `C_Timer` and `USE_COLON` as
+  optional globals; `GET_ITEM_INFO_RECEIVED` as an optional event.
+  `Core/reagents/` is held to the empty allowlist like the rest of `Core/`.
+- A game API's name, signature or return shape is read from the client's
+  generated API documentation (`Blizzard_APIDocumentationGenerated`) and its
+  own call sites before an adapter uses it, never from memory: the first
+  in-game pass of the reagents found the index keyed on a
+  `C_Item.GetItemInfoByID` the Forever client does not have, and reading a
+  table where the client answers positionally (§11, batch 11). The spec's
+  fake takes the documented shape.
 
 ## 10. Test plan
 
@@ -2032,10 +2052,13 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   the guard lines and no entries; a carrier without them.
 - `reagents_tooltip_source`: the dump of Appendix A as a fixture — the `Use:`
   line found, the reagent line read (`name (n)`, a bare name is one), the
-  crafted item from line 3 and, failing that, from the trigger suffix; no
-  `Use:` line; a `Use:` line with no reagent line (a summon toy); a name
-  with a comma inside merged with the next piece; a piece resolving to
-  nothing kept unpriced; nothing at all when no piece resolves.
+  crafted item from line 3 and, failing that, from the trigger suffix; the
+  potion dump of Appendix A, whose crafted item carries a `Use:` of its own
+  above the recipe's: the reagents read after the second, `Requires Level 5`
+  passed over; a `Use:` whose next line names nothing passed over even when a
+  later one resolves; no `Use:` line; a `Use:` line with no reagent line (a
+  summon toy); a name with a comma inside merged with the next piece; a piece
+  resolving to nothing kept unpriced; nothing at all when no piece resolves.
 - `reagents_book_source`: a recipe line parsed (`id:qty`, `*makes`), names
   filled from the section or shown as ids, nothing for an item the section
   lacks, an entry whose output is not exported still answering.
@@ -2049,10 +2072,13 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   line; an unpriced reagent (`N of M`), a missing output, `makes` not
   scaling the text, a collapsed context answering nothing.
 - `reagents_game`: the index built lazily over the market's ids through a
-  fake `GetItemInfoByID`, uncached ids requested in throttled batches, names
-  filled in on `GET_ITEM_INFO_RECEIVED`, one warm-up per market, and nothing
-  at all on a client without `C_Item`; `useLabel` reading `USE_COLON` where
-  present and the literal otherwise.
+  fake `C_Item.GetItemInfo` shaped as the client documents it (positional,
+  nothing for an item it does not hold, and no `GetItemInfoByID` at all),
+  uncached ids requested in throttled batches, names filled in on
+  `GET_ITEM_INFO_RECEIVED`, one warm-up per market, nothing at all on a
+  client without `C_Item` or a timer, a ticker kept when the client hands
+  out an object; `useLabel` reading `USE_COLON` where present and the literal
+  otherwise.
 - `tooltip`: with a contributor, the hook asks it once with the payload's
   lines and keeps the answer; the Shift rebuild renders the kept answer
   without asking again; a collapsed owner gets no extra rows; a contributor
@@ -2536,8 +2562,8 @@ live beyond the floor.
 
 ### Batch 11 — docs and in-game validation
 
-**Status: docs done; the in-game pass (§10, step 9) is the owner's and was
-not run.**
+**Status: docs done; the in-game pass (§10, step 9) begun — two findings,
+both fixed; the rest is the owner's.**
 
 1. README: the carrier sample, the configuration row and the authoring
    snippet (§6.9) landed with batch 9; the feed bullet of "What it does"
@@ -2562,6 +2588,47 @@ specs say so. Nothing moved under Shift.
   tracker's bundle drift tests. The tracker's code is untouched by this
   batch.
 
+**First in-game finding (step 9, Forever, addon 0.1.3, a slot fed by the
+previous tracker).** Hovering `Plans: Sageblade` (22383) with Shift showed
+the detail block and no reagent rows; `/amdb reagents` answered `0 names · 0
+recipes · client item index 0`. Two causes, one of them a bug:
+
+- The feed in the slot predates the sections, so the book had nothing and
+  every reagent name fell to the client index — which is what it is for.
+- The index never warmed: the adapter read `C_Item.GetItemInfoByID` and
+  expected a table with `name`. The Forever client documents
+  `C_Item.GetItemInfo` and `GetItemInfoInstant` alone (`ItemDocumentation.lua`
+  of build 1.60.1.70790; its own FrameXML calls `C_Item.GetItemInfo(itemID)`
+  and takes the name as the first of positional returns, nothing for an item
+  it does not hold). So `itemReader()` answered nil, `Index:start()` returned
+  before the ticker, and the index stayed empty for the session. The reader
+  now uses `C_Item.GetItemInfo` and the positional name (§7.12.6); a ticker
+  handed out as an object is kept rather than replaced by the `After` chain.
+  The spec's fake takes the documented shape, with no `GetItemInfoByID`, so
+  the suite would have failed on the old reader. §9 gains the rule: a game
+  API's name and shape are read from the generated documentation and the
+  client's own call sites, never from memory.
+
+**Second in-game finding (same session, the fixed adapter in the folder, the
+slot still without sections).** `Recipe: Swiftness Potion` (2450) with Shift:
+the detail block, no reagent rows, again. The crafted potion carries a
+`Use:` line of its own above the recipe's (Appendix A), and the parser took
+the **first** `Use:` line as the trigger — the recipe's reagent line was read
+as `Requires Level 5`, which resolves nothing, so the source answered nil
+before any name was asked for. The Runecloth fixture had no `Use:` on its
+output, so the specs could not see it. Every `Use:` line is now tried in
+order and the first whose next line resolves is the recipe's (§7.12.4) —
+structural still, nothing keyed on the English trigger. The potion tooltip
+is the second fixture of Appendix A and of the parser's spec.
+
+Still to see in game, after the tracker is redeployed and the markets
+resynced: the block on a feed with the sections (the book on the output, the
+parser on the recipe item), the unpriced case, and the client index filling on
+a sectionless feed (`/amdb reagents` growing past 0 within a second of the
+first hover; a whole market takes about a minute at 40 ids a tick, items
+before commodities, so a recipe whose reagents are commodities may wait
+most of it).
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2579,11 +2646,13 @@ specs say so. Nothing moved under Shift.
 | A redeploy keeps the feed volume, so an older tracker's carrier stays on disk until the first cycle. | The feed routes answer 404 for a file that is not of the current feed version (§6.5), and the addon reports a version 3 feed left in a slot (§7.11). |
 | Tooltip font lacks special glyphs on Forever. | Signs are `+` / `-` text; the sparkline is textures. |
 | A tooltip idiom of our own, where the default UI's is different, fails with no error in game: the attached frame stayed down through a whole session (§11). | The lifecycle follows the default UI's comparison tooltips, LibExtraTip and TSM (§7.5.2), and the first hover in game is run before a tooltip change is called done. |
-| The recipe tooltip's text is one client's: another flavor, locale or server may lay its lines out differently, and retail's carries no reagent line at all. | The parser keys on structure (the line after `Use:`, the first line after the blank), resolves names against ids it knows, answers nothing when none resolve; it has its own switch; the recipe-book source is exact and independent; another mechanism is one port implementation (§7.12). |
+| The recipe tooltip's text is one client's: another flavor, locale or server may lay its lines out differently, and retail's carries no reagent line at all. | The parser keys on structure (a `Use:` line followed by a line whose pieces resolve, the first line after the blank for the crafted item), answers nothing when none resolve; it has its own switch; the recipe-book source is exact and independent; another mechanism is one port implementation (§7.12). |
+| A crafted item carries a `Use:` line of its own above the recipe's (a potion's effect): the first `Use:` taken, the reagent line read as the requirement under it. | Every `Use:` line is tried in turn and the first whose next line resolves is the recipe's (§7.12.4); the potion of Appendix A is a fixture. |
 | `Σ qty × p05` reads like a cost but assumes every unit fills at the 5th percentile. | The sum is labelled `p05 cost`; the crafting cost stays the tracker's own `Crafting` line (decision 12). |
 | The `names` section grows every market by about 190 KB, loaded at every login. | One string per record, indexed once per market on first use; `[export].reagents = false` drops both sections. |
 | The in-game index can request thousands of items. | Throttled batches in the background, once per market per session, and only after the feed's names missed. |
 | The reagent block makes the attached frame tall. | The standard level keeps one line; the block is Shift-only and behind the `reagents` line key. |
+| A slot's feed predates the two sections (a tracker not yet redeployed): the book answers nothing and every recipe name falls to the client index. | The index is the designed fallback, and `/amdb reagents` says `0 names · 0 recipes` so the cause reads at once; redeploy the tracker and resync (§11, batch 11). |
 
 ## 13. Known limitations and later work
 
@@ -2685,6 +2754,26 @@ Checked in game on 2026-11-29 on the Forever client (interface 16001):
   `leftText`, `leftColor`, `type`, `wrapText` and nothing else; the payload
   carries `id` and `hyperlink` for the recipe item alone. Names, never ids:
   hence the `names` section (§5.12).
+- The same client's tooltip of a potion recipe (`Recipe: Swiftness Potion`,
+  item 2450), seen in game on 2026-11-29: `Recipe: Swiftness Potion` (1), a
+  blank (2), the crafted item's block from `Swiftness Potion` (3) — and the
+  crafted potion carries a `Use:` of its own, `Use: Increases run speed by
+  50% for 15 sec.` (4) over `Requires Level 5` (5) — then the recipe's
+  `Use: Teaches you how to make a Swiftness Potion.` (6), the reagent line
+  `Swiftthistle, Briarthorn, Empty Vial` (7 — all bare names) and
+  `Requires Alchemy (60)` (8). Two `Use:` lines: the first belongs to the
+  output, and the parser that took it read `Requires Level 5` as the reagent
+  line and answered nothing (§7.12.4, §11 batch 11).
+- `C_Item.GetItemInfo(itemID)` is the item reader of both flavors: the
+  generated API documentation of build 1.60.1.70790
+  (`Blizzard_APIDocumentationGenerated/ItemDocumentation.lua`) lists
+  `GetItemInfo` and `GetItemInfoInstant` under `C_Item` and no
+  `GetItemInfoByID`; the document gives `GetItemInfo` positional returns
+  (`itemName`, `itemLink`, `itemQuality`, …, `MayReturnNothing`), and the
+  client's own FrameXML calls it with an item id and takes the name first
+  (`local name, link = C_Item.GetItemInfo(itemID)`). `GET_ITEM_INFO_RECEIVED`
+  carries `itemID` and `success`. `C_Timer.NewTicker` returns a
+  `TickerCallback` object.
 - `C_Item.GetItemSpell` for that item answers `Learning`, 402265 — a generic
   learn-spell shared by recipe items, so no item → recipe-spell path exists
   client-side, and `GetRecipeSchematic` needs a spell id the tooltip never
