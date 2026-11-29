@@ -2375,6 +2375,7 @@ fn opportunity_config() -> TrackerConfig {
         },
         crafts: amtracker_core::config::CraftsConfig::default(),
         catalog: amtracker_core::config::CatalogConfig::default(),
+        export: amtracker_core::config::ExportConfig::default(),
         targets: vec![target()],
     }
 }

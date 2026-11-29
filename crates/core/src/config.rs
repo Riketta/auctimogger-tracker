@@ -33,6 +33,8 @@ pub struct TrackerConfig {
     pub crafts: CraftsConfig,
     /// Item/pet name resolution settings (source chain, locale, pacing).
     pub catalog: CatalogConfig,
+    /// Database feed export settings (the reagents sections).
+    pub export: ExportConfig,
     /// One entry per configured market source.
     pub targets: Vec<TargetConfig>,
 }
@@ -257,6 +259,24 @@ impl Default for CraftsConfig {
     /// No recipes; a one-in-five sale-rate floor; the standard 5% house cut.
     fn default() -> Self {
         Self { recipes_file: None, recipes: Vec::new(), min_sale_rate: 0.2, ah_cut_percent: 5.0 }
+    }
+}
+
+/// Settings of the database feed export (`addon/SPEC.md`, sections 5.12 and
+/// 5.13): the two reagents sections of the v4 carrier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportConfig {
+    /// Whether the carrier and its JSON twin carry the `names` section (the
+    /// catalog's display names, about 190 KB for a 7,600-record market) and
+    /// the `recipes` section (the manual recipe book). Off, the feed reads as
+    /// it did before the sections existed.
+    pub reagents: bool,
+}
+
+impl Default for ExportConfig {
+    /// Both sections on.
+    fn default() -> Self {
+        Self { reagents: true }
     }
 }
 

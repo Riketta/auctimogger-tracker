@@ -159,4 +159,14 @@ return {
             deal = { rank = 3, scoreBp = 5500, discountBp = 200 },
         },
     },
+    names = {
+        [25] = "Vanish",
+        [117] = "Hardened Stone",
+        [2589] = "Gnomish \"Universal\" Remote\226\132\162",
+        [191460] = "Shimmerlight Dust",
+    },
+    recipes = {
+        [25] = { makes = 5, reagents = { { itemID = 117, qty = 2 } } },
+        [191460] = { makes = 1, reagents = { { itemID = 191459, qty = 3 }, { itemID = 191458, qty = 1 } } },
+    },
 }

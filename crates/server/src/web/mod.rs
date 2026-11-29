@@ -651,6 +651,7 @@ mod tests {
             },
             crafts: amtracker_core::config::CraftsConfig::default(),
             catalog: amtracker_core::config::CatalogConfig::default(),
+            export: amtracker_core::config::ExportConfig::default(),
             targets: vec![amtracker_core::config::TargetConfig {
                 id: TargetId("us-4".into()),
                 kind: amtracker_core::config::TargetKind::BlizzardConnectedRealm {

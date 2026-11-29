@@ -484,6 +484,8 @@ mod tests {
                     deal: None,
                 },
             }],
+            names: Vec::new(),
+            recipes: Vec::new(),
         }
     }
 

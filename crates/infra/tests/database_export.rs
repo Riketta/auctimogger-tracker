@@ -24,6 +24,7 @@ use amtracker_core::{
         AlertsConfig,
         CatalogConfig,
         CraftsConfig,
+        ExportConfig,
         MetricsConfig,
         OpportunitiesConfig,
         PollConfig,
@@ -183,6 +184,7 @@ fn config(target: TargetConfig, recipes: Vec<Recipe>) -> TrackerConfig {
         },
         crafts: CraftsConfig { recipes_file: None, recipes, ..CraftsConfig::default() },
         catalog: CatalogConfig::default(),
+        export: ExportConfig::default(),
         targets: vec![target],
     }
 }
@@ -328,6 +330,15 @@ fn build_with_spans(
     recipes: Vec<Recipe>,
     spans: Vec<Span>,
 ) -> (DatabaseSnapshot, Arc<OpportunityService>) {
+    build_with_options(market, recipes, &ExportOptions { spans, reagents: true })
+}
+
+/// [`build`] with caller-chosen export options.
+fn build_with_options(
+    market: &Market,
+    recipes: Vec<Recipe>,
+    options: &ExportOptions,
+) -> (DatabaseSnapshot, Arc<OpportunityService>) {
     let config = config(market.target.clone(), recipes);
     let store = Arc::clone(&market.store);
     let clock = market.clock.clone();
@@ -352,15 +363,15 @@ fn build_with_spans(
     ));
     let export = DatabaseExportService::new(
         store.clone(),
-        store,
+        store.clone(),
         metrics,
         opportunities.clone(),
         crafts,
+        store,
         clock,
         VERSION,
     );
-    let snapshot =
-        export.build(&market.target, &ExportOptions { spans }).expect("build the snapshot");
+    let snapshot = export.build(&market.target, options).expect("build the snapshot");
     (snapshot, opportunities)
 }
 
@@ -377,13 +388,18 @@ fn entry<'a>(
 }
 
 /// Decodes every record of a carrier, as the addon's loader would: the
-/// table it was filed under, its key, and the record.
+/// table it was filed under, its key, and the record. The reagents sections'
+/// lines (`m.names[...]`, `m.recipes[...]`) are not records and are skipped.
 fn decode_carrier(lua: &[u8]) -> Vec<(&'static str, i64, amtracker_core::domain::ItemRecord)> {
     let text = std::str::from_utf8(lua).expect("the carrier is ASCII");
     text.lines()
-        .filter_map(|line| line.strip_prefix("m."))
+        .filter(|line| {
+            line.starts_with("m.items[")
+                || line.starts_with("m.commodities[")
+                || line.starts_with("m.pets[")
+        })
         .filter_map(|line| {
-            let (key, value) = line.split_once("] = \"")?;
+            let (key, value) = line.strip_prefix("m.")?.split_once("] = \"")?;
             let value = value.strip_suffix('"')?;
             let (table, id) = key.split_once('[')?;
             let table = match table {
@@ -885,6 +901,69 @@ fn crafts_attach_their_best_ranked_recipe_to_the_priced_category() {
     assert_eq!(entry(&snapshot, &item(5), Category::Item).record.craft, None);
     // A losing recipe leaves no group behind.
     assert_eq!(entry(&snapshot, &item(2), Category::Commodity).record.craft, None);
+
+    std::fs::remove_dir_all(&market.dir).ok();
+}
+
+/// The two reagents sections (contract §5.12, §5.13). `names` carries every
+/// exported item the catalog knows a name for — one batched read, so an item
+/// the catalog never named is left out and an id in two categories is named
+/// once — and `recipes` the live book, one recipe per output: the ranked one
+/// where several craft an item, and a recipe the view could not price all the
+/// same. `reagents = false` empties both, and the carrier loses the sections.
+#[test]
+fn the_sections_name_the_exported_items_and_carry_the_book() {
+    let market = commodity_market();
+    let (snapshot, _opportunities) =
+        build(&market, vec![recipe(1, &[(2, 1)]), recipe(1, &[(6, 1)]), recipe(5, &[(7, 1)])]);
+
+    // Only item 1 is named in the fixture catalog; item 5 trades in two
+    // categories and is not named at all.
+    assert_eq!(snapshot.names.len(), 1, "{:?}", snapshot.names);
+    assert_eq!(snapshot.names[0].item, item(1));
+    assert_eq!(snapshot.names[0].name, "Linen Cloth");
+
+    // One recipe per output, ascending: for item 1 the ranked route (reagent
+    // 6 at 10 000, not reagent 2 at 200 000), which is the recipe its record's
+    // quote was priced from.
+    let listed: Vec<(i64, Vec<(i64, i64)>)> = snapshot
+        .recipes
+        .iter()
+        .map(|recipe| {
+            (
+                key_of(&recipe.item),
+                recipe
+                    .reagents
+                    .iter()
+                    .map(|reagent| (key_of(&reagent.item), reagent.qty))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(listed, vec![(1, vec![(6, 1)]), (5, vec![(7, 1)])]);
+
+    // The twin says the same.
+    let json = FeedCodec.render(&snapshot, FeedFormat::Json).expect("twin");
+    let twin: serde_json::Value = serde_json::from_slice(&json).expect("valid json");
+    assert_eq!(twin["names"], serde_json::json!({ "1": "Linen Cloth" }));
+    assert_eq!(
+        twin["recipes"],
+        serde_json::json!([
+            { "itemID": 1, "makes": 1, "reagents": [{ "itemID": 6, "qty": 1 }] },
+            { "itemID": 5, "makes": 1, "reagents": [{ "itemID": 7, "qty": 1 }] }
+        ])
+    );
+
+    // Off: both empty, and the carrier carries neither section.
+    let (bare, _) = build_with_options(
+        &market,
+        vec![recipe(1, &[(6, 1)])],
+        &ExportOptions { spans: Span::ALL.to_vec(), reagents: false },
+    );
+    assert!(bare.names.is_empty() && bare.recipes.is_empty());
+    let lua = FeedCodec.render(&bare, FeedFormat::Lua).expect("carrier");
+    let lua = String::from_utf8(lua).expect("ascii");
+    assert!(!lua.contains("m.names") && !lua.contains("m.recipes"), "{lua}");
 
     std::fs::remove_dir_all(&market.dir).ok();
 }

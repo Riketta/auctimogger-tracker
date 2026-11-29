@@ -186,6 +186,7 @@ mod tests {
                 },
                 crafts: CraftsConfig::default(),
                 catalog: amtracker_core::config::CatalogConfig::default(),
+                export: amtracker_core::config::ExportConfig::default(),
                 targets: vec![],
             },
         ));

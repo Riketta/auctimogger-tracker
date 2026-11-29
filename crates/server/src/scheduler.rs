@@ -1420,7 +1420,8 @@ fn publish_feed(
         return;
     };
     let target_id = TargetId(target.to_string());
-    let options = ExportOptions { spans: config.metrics.spans.clone() };
+    let options =
+        ExportOptions { spans: config.metrics.spans.clone(), reagents: config.export.reagents };
     let started = Instant::now();
     let snapshot = match state.feed_export.build(target_config, &options) {
         Ok(snapshot) => snapshot,

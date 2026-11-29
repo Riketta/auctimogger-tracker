@@ -796,6 +796,7 @@ fn build_app_state(
             metrics,
             opportunities,
             crafts,
+            store.clone(),
             clock.clone(),
             env!("CARGO_PKG_VERSION"),
         )),
@@ -920,10 +921,11 @@ fn run_export_feed(
     ));
     let export = DatabaseExportService::new(
         store.clone(),
-        store,
+        store.clone(),
         metrics,
         opportunities,
         crafts,
+        store,
         clock,
         env!("CARGO_PKG_VERSION"),
     );
@@ -937,7 +939,8 @@ fn run_export_feed(
                 continue;
             }
         }
-        let options = ExportOptions { spans: config.metrics.spans.clone() };
+        let options =
+            ExportOptions { spans: config.metrics.spans.clone(), reagents: config.export.reagents };
         match export.build(target, &options) {
             Ok(snapshot) => {
                 for format in [

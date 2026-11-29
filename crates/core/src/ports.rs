@@ -993,6 +993,31 @@ pub trait ItemCatalogRepository: Send + Sync {
         }
         Ok(out)
     }
+
+    /// Display names of the given item ids under one flavor — only ids the
+    /// catalog holds a record for; an id the catalog never named is absent.
+    /// One batched read answers a whole market's `names` section (contract
+    /// §5.12), where a lookup per record would open thousands of reads.
+    ///
+    /// The default loops [`Self::by_id`] — correct for any adapter, just less
+    /// efficient.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` when the catalog cannot be read.
+    fn names_for(
+        &self,
+        flavor: &Flavor,
+        item_ids: &[i64],
+    ) -> Result<HashMap<i64, String>, StoreError> {
+        let mut out = HashMap::new();
+        for item_id in item_ids {
+            if let Some(name) = self.by_id(flavor, *item_id)?.map(|record| record.name) {
+                out.insert(*item_id, name);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Outbound: watchlist persistence (`Conflict` on duplicates).

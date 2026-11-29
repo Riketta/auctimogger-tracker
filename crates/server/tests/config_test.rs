@@ -380,6 +380,21 @@ fn the_crafts_section_maps_its_knobs() {
     assert!(plain.tracker.crafts.recipes_file.is_none());
 }
 
+#[test]
+fn the_export_section_switches_the_reagents_sections() {
+    // Absent: both sections on.
+    let plain = parse_config_str(EXAMPLE).expect("example parses");
+    assert!(plain.tracker.export.reagents);
+
+    let off = parse_config_str(&format!("{EXAMPLE}\n[export]\nreagents = false\n"))
+        .expect("the export section must parse");
+    assert!(!off.tracker.export.reagents);
+
+    let error = parse_config_str(&format!("{EXAMPLE}\n[export]\nreagent = false\n"))
+        .expect_err("unknown export key");
+    assert!(matches!(error, ConfigLoadError::UnknownKeys(_)), "{error:?}");
+}
+
 /// A TOML basic string for a filesystem path (backslashes escaped).
 fn toml_path(path: &std::path::Path) -> String {
     let text = path.to_str().expect("utf8 temp path");

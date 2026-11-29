@@ -15,6 +15,7 @@ use amtracker_core::{
         AuthConfig,
         CatalogConfig,
         CraftsConfig,
+        ExportConfig,
         MetricsConfig,
         OpportunitiesConfig,
         PollConfig,
@@ -83,6 +84,10 @@ pub struct FileConfig {
     /// Wowhead→Blizzard resolution with English names and polite pacing.
     #[serde(default)]
     pub catalog: FileCatalog,
+    /// `[export]` section: what the database feed publishes beyond its
+    /// records. Absent = the reagents sections on.
+    #[serde(default)]
+    pub export: FileExport,
     /// `[[targets]]` array: one entry per polled market source.
     pub targets: Vec<FileTarget>,
     /// Optional `[logging]` section: persistent file logging. Absent = stdout
@@ -358,6 +363,26 @@ fn default_alert_delivery() -> String {
 
 fn default_alert_max_data_age() -> u64 {
     48 * 60 * 60
+}
+
+/// File shape of the optional `[export]` section.
+#[derive(Deserialize)]
+pub struct FileExport {
+    /// Whether the feed carries the `names` and `recipes` sections
+    /// (`addon/SPEC.md`, §5.12, §5.13). Defaults to `true`.
+    #[serde(default = "default_reagents")]
+    pub reagents: bool,
+}
+
+impl Default for FileExport {
+    /// An absent section: the reagents sections on.
+    fn default() -> Self {
+        Self { reagents: default_reagents() }
+    }
+}
+
+fn default_reagents() -> bool {
+    true
 }
 
 /// File shape of the optional `[crafts]` section.
@@ -687,6 +712,7 @@ fn build_tracker(file: FileConfig) -> Result<TrackerConfig, ConfigError> {
                 .unwrap_or(CatalogConfig::default().warm_pace_ms),
             wowhead_base: file.catalog.wowhead_base,
         },
+        export: ExportConfig { reagents: file.export.reagents },
         targets,
     })
 }
@@ -701,6 +727,7 @@ const TOP_KEYS: &[&str] = &[
     "alerts",
     "crafts",
     "catalog",
+    "export",
     "targets",
     "logging",
     "sentry",
@@ -800,6 +827,9 @@ fn check_unknown_keys(root: &toml::Table) -> Result<(), ConfigLoadError> {
             &["recipes", "min_sale_rate", "ah_cut_percent"],
             &mut unknown,
         );
+    }
+    if let Some(export) = section(root, "export") {
+        collect_unknown(export, "export", &["reagents"], &mut unknown);
     }
     if let Some(logging) = section(root, "logging") {
         collect_unknown(logging, "logging", &["dir", "rotation", "level"], &mut unknown);

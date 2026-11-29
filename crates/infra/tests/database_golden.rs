@@ -42,6 +42,9 @@ use amtracker_core::domain::{
     LiveQuote,
     MarketMeta,
     MetricBlock,
+    NameEntry,
+    Reagent,
+    Recipe,
     SeenListing,
     Span,
     TargetId,
@@ -577,6 +580,35 @@ fn fixture_snapshot() -> DatabaseSnapshot {
             pooled_pet(),
             single_variant_pet(),
         ],
+        // The two reagents sections (contract §5.12, §5.13), so both renderers
+        // pin them: four names — one with a double quote and a non-ASCII
+        // character, escaped as header strings are — and two recipes, one
+        // with `makes` 5.
+        names: vec![
+            name(25, "Vanish"),
+            name(117, "Hardened Stone"),
+            name(2589, "Gnomish \"Universal\" Remote\u{2122}"),
+            name(191_460, "Shimmerlight Dust"),
+        ],
+        recipes: vec![
+            recipe(25, 5, &[(117, 2)]),
+            recipe(191_460, 1, &[(191_459, 3), (191_458, 1)]),
+        ],
+    }
+}
+
+fn name(item_id: i64, name: &str) -> NameEntry {
+    NameEntry { item: ItemRef::Item { item_id }, name: name.into() }
+}
+
+fn recipe(item_id: i64, makes: i64, reagents: &[(i64, i64)]) -> Recipe {
+    Recipe {
+        item: ItemRef::Item { item_id },
+        makes,
+        reagents: reagents
+            .iter()
+            .map(|(item, qty)| Reagent { item: ItemRef::Item { item_id: *item }, qty: *qty })
+            .collect(),
     }
 }
 
@@ -640,6 +672,35 @@ fn oracle(snapshot: &DatabaseSnapshot) -> String {
         }
         out.push_str("    },\n");
     }
+    // The two sections, as the carrier spells them.
+    out.push_str("    names = {\n");
+    for entry in &snapshot.names {
+        let _ = writeln!(
+            out,
+            "        [{}] = {},",
+            key_of(&entry.item),
+            lua_string_literal(&entry.name)
+        );
+    }
+    out.push_str("    },\n");
+    out.push_str("    recipes = {\n");
+    for recipe in &snapshot.recipes {
+        let reagents: Vec<String> = recipe
+            .reagents
+            .iter()
+            .map(|reagent| {
+                format!("{{ itemID = {}, qty = {} }}", key_of(&reagent.item), reagent.qty)
+            })
+            .collect();
+        let _ = writeln!(
+            out,
+            "        [{}] = {{ makes = {}, reagents = {{ {} }} }},",
+            key_of(&recipe.item),
+            recipe.makes,
+            reagents.join(", ")
+        );
+    }
+    out.push_str("    },\n");
     out.push_str("}\n");
     out
 }
@@ -777,11 +838,17 @@ struct CarrierRecord {
     record: ItemRecord,
 }
 
-/// Every record line of the carrier, decoded.
+/// Every record line of the carrier, decoded — the three record tables
+/// alone: the sections' lines (`m.names[...]`, `m.recipes[...]`) are not
+/// records.
 fn carrier_records(carrier: &str) -> Vec<CarrierRecord> {
     carrier
         .lines()
-        .filter(|line| line.starts_with("m."))
+        .filter(|line| {
+            line.starts_with("m.items[")
+                || line.starts_with("m.commodities[")
+                || line.starts_with("m.pets[")
+        })
         .map(|line| {
             let (head, tail) = line.split_once(" = \"").expect("record line");
             let word = tail.strip_suffix('"').expect("closing quote");
@@ -900,6 +967,58 @@ fn the_twin_mirrors_the_carrier() {
         match &record.deal {
             Some(deal) => assert_eq!(json["deal"]["rank"], deal.rank),
             None => assert_eq!(json["deal"], serde_json::Value::Null),
+        }
+    }
+}
+
+/// The two sections: the carrier's lines, the twin's keys and the snapshot
+/// agree, line for line and key for key.
+#[test]
+fn the_twin_mirrors_the_sections() {
+    let snapshot = fixture_snapshot();
+    let carrier =
+        String::from_utf8(FeedCodec::carrier(&snapshot).expect("carrier")).expect("utf-8");
+    let twin = String::from_utf8(FeedCodec::json_twin(&snapshot).expect("twin")).expect("utf-8");
+    let value: serde_json::Value = serde_json::from_str(&twin).expect("valid json");
+
+    let names: Vec<(String, String)> = carrier
+        .lines()
+        .filter_map(|line| line.strip_prefix("m.names[").and_then(|rest| rest.split_once("] = ")))
+        .map(|(id, literal)| (id.to_string(), literal.to_string()))
+        .collect();
+    assert_eq!(names.len(), snapshot.names.len());
+    for (entry, (id, literal)) in snapshot.names.iter().zip(&names) {
+        assert_eq!(*id, key_of(&entry.item).to_string());
+        assert_eq!(*literal, lua_string_literal(&entry.name));
+        assert_eq!(value["names"][id.as_str()], entry.name);
+    }
+
+    let recipes: Vec<&str> =
+        carrier.lines().filter_map(|line| line.strip_prefix("m.recipes[")).collect();
+    assert_eq!(recipes.len(), snapshot.recipes.len());
+    for (index, (recipe, line)) in snapshot.recipes.iter().zip(&recipes).enumerate() {
+        let (id, text) = line.split_once("] = \"").expect("recipe line");
+        let id: i64 = id.parse().expect("numeric key");
+        assert_eq!(id, key_of(&recipe.item));
+        let text = text.strip_suffix('"').expect("closing quote");
+        let reagents: Vec<String> = recipe
+            .reagents
+            .iter()
+            .map(|reagent| format!("{}:{}", key_of(&reagent.item), reagent.qty))
+            .collect();
+        let mut expected = reagents.join(",");
+        if recipe.makes != 1 {
+            let _ = write!(expected, "*{}", recipe.makes);
+        }
+        assert_eq!(text, expected);
+        let json = &value["recipes"][index];
+        assert_eq!(json["itemID"], id);
+        assert_eq!(json["makes"], recipe.makes);
+        let json_reagents = json["reagents"].as_array().expect("reagents");
+        assert_eq!(json_reagents.len(), recipe.reagents.len());
+        for (reagent, json_reagent) in recipe.reagents.iter().zip(json_reagents) {
+            assert_eq!(json_reagent["itemID"], key_of(&reagent.item));
+            assert_eq!(json_reagent["qty"], reagent.qty);
         }
     }
 }

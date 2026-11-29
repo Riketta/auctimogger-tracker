@@ -122,6 +122,8 @@ fn sample_snapshot() -> DatabaseSnapshot {
                 record: record(pet_spans),
             },
         ],
+        names: Vec::new(),
+        recipes: Vec::new(),
     }
 }
 

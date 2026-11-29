@@ -2536,6 +2536,50 @@ fn sell_prices_return_recorded_positive_prices_under_the_flavor() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Display names come back for the ids the catalog holds, under their own
+/// flavor, as a map — across the query's chunk boundary (500 ids a query),
+/// with a repeated id one entry and an unknown id absent.
+#[test]
+fn names_for_returns_the_known_names_under_the_flavor() {
+    let dir = temp_dir("names-for");
+    let store = open_store(&dir, 1_000_000);
+    let retail = Flavor("retail".into());
+    let forever = Flavor("forever".into());
+    let record = |id: i64, name: &str| amtracker_core::domain::NameRecord {
+        item_id: id,
+        name: name.to_string(),
+        item_class: None,
+        item_subclass: None,
+        inventory_slot: None,
+        quality: None,
+        icon: None,
+        sell_price: None,
+        item_level: None,
+        fetched_at: 0,
+    };
+    // 501 records: one more than a chunk, so the second query runs.
+    let records: Vec<_> = (1..=501).map(|id| record(id, &format!("Item {id}"))).collect();
+    store.upsert(&retail, &records).expect("upsert retail");
+    store.upsert(&forever, &[record(1, "Forever One")]).expect("upsert forever");
+
+    let mut ids: Vec<i64> = (1..=501).collect();
+    ids.push(999);
+    ids.push(1);
+    let names = store.names_for(&retail, &ids).expect("retail");
+    assert_eq!(names.len(), 501, "every known id once; the unknown id is absent");
+    assert_eq!(names[&1], "Item 1");
+    assert_eq!(names[&500], "Item 500");
+    assert_eq!(names[&501], "Item 501");
+    assert_eq!(
+        store.names_for(&forever, &[1, 2]).expect("forever"),
+        std::collections::HashMap::from([(1, "Forever One".to_string())]),
+        "the same id names under its own flavor"
+    );
+    assert!(store.names_for(&retail, &[]).expect("empty").is_empty());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// No eligible close is `None`; an eligible close that did NOT credit (a
 /// LONG-band listing that stayed gone past its band's lower bound — an
 /// expiry) is a genuine zero. The two must never read the same.

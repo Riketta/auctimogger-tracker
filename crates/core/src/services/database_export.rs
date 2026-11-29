@@ -21,6 +21,7 @@ use std::{
     collections::{
         BTreeMap,
         HashMap,
+        HashSet,
     },
     sync::Arc,
 };
@@ -39,13 +40,16 @@ use crate::{
         DatabaseEntry,
         DatabaseSnapshot,
         DealMark,
+        Flavor,
         ItemRecord,
         ItemRef,
         LiveListing,
         LiveQuote,
         MarketMeta,
         MetricBlock,
+        NameEntry,
         PayloadKind,
+        Recipe,
         SeenListing,
         SnapshotFloor,
         Span,
@@ -55,11 +59,15 @@ use crate::{
     error::StoreError,
     ports::{
         ClockPort,
+        ItemCatalogRepository,
         PriceHistoryRepository,
         SnapshotRepository,
     },
     services::{
-        craft::CraftService,
+        craft::{
+            CraftReport,
+            CraftService,
+        },
         metrics::MetricsService,
         opportunity::{
             low_rank,
@@ -77,16 +85,22 @@ use crate::{
 pub struct ExportOptions {
     /// The spans to include in every record.
     pub spans: Vec<Span>,
+    /// Whether to publish the reagents sections of contract §5.12 / §5.13 —
+    /// `names`, the catalog's display names, and `recipes`, the manual recipe
+    /// book. Off, both are empty and the carrier carries neither.
+    pub reagents: bool,
 }
 
 /// Builds database feed snapshots from cached metrics, the ranking's prepared
-/// scans, the crafting view and the newest snapshots.
+/// scans, the crafting view, the item catalog and the newest snapshots.
 pub struct DatabaseExportService {
     history: Arc<dyn PriceHistoryRepository>,
     snapshots: Arc<dyn SnapshotRepository>,
     metrics: Arc<MetricsService>,
     opportunities: Arc<OpportunityService>,
     crafts: Arc<CraftService>,
+    /// The item catalog the `names` section reads its display names from.
+    catalog: Arc<dyn ItemCatalogRepository>,
     clock: Arc<dyn ClockPort>,
     /// Version written into every carrier header (diagnostics only).
     tracker_version: String,
@@ -120,13 +134,16 @@ impl DatabaseExportService {
     /// Wires the service to its ports and sibling services. `metrics` is
     /// shared with the query side so export hits the same cache; `crafts` and
     /// `opportunities` are the services behind the crafts and opportunities
-    /// pages, so the feed and the pages price an item identically.
+    /// pages, so the feed and the pages price an item identically; `catalog`
+    /// names the market's items for the `names` section.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         history: Arc<dyn PriceHistoryRepository>,
         snapshots: Arc<dyn SnapshotRepository>,
         metrics: Arc<MetricsService>,
         opportunities: Arc<OpportunityService>,
         crafts: Arc<CraftService>,
+        catalog: Arc<dyn ItemCatalogRepository>,
         clock: Arc<dyn ClockPort>,
         tracker_version: impl Into<String>,
     ) -> Self {
@@ -136,6 +153,7 @@ impl DatabaseExportService {
             metrics,
             opportunities,
             crafts,
+            catalog,
             clock,
             tracker_version: tracker_version.into(),
         }
@@ -155,12 +173,13 @@ impl DatabaseExportService {
     /// sale-rate pass per span chunk per category — and every other group is
     /// read from the cached prepared scans, so a whole-market publish costs a
     /// handful of chunked queries plus the two floor reads of the newest
-    /// snapshots.
+    /// snapshots and, with the reagents sections on, one batched catalog read.
     ///
     /// # Errors
     ///
     /// Returns `StoreError::Backend` when snapshot metadata, the prepared
-    /// scans, the crafting view or a metric block cannot be read.
+    /// scans, the crafting view, a metric block or the item catalog cannot be
+    /// read.
     pub fn build(
         &self,
         target: &TargetConfig,
@@ -184,7 +203,10 @@ impl DatabaseExportService {
             .filter(|last_modified| *last_modified > 0)
             .max()
             .unwrap_or(now);
-        let crafts = self.craft_quotes(id)?;
+        // The crafting view is read once per build: the records' craft group and
+        // the `recipes` section both come off the same report.
+        let craft_report = self.crafts.crafts(id)?;
+        let crafts = craft_quotes(&craft_report);
 
         let mut entries = Vec::new();
         for category in Category::ALL {
@@ -232,6 +254,13 @@ impl DatabaseExportService {
             }
         }
         entries.sort_by(|a, b| a.item.cmp(&b.item).then_with(|| a.category.cmp(&b.category)));
+        // The reagents sections (contract §5.12, §5.13): nothing at all when
+        // switched off, so a carrier reads exactly as before the sections.
+        let (names, recipes) = if options.reagents {
+            (self.name_entries(&entries, &target.flavor)?, recipe_lines(&craft_report))
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Ok(DatabaseSnapshot {
             target: id.clone(),
             market: market_meta(target),
@@ -240,6 +269,8 @@ impl DatabaseExportService {
             auctions_at: auctions.as_ref().map(|market| market.fetched_at),
             commodities_at: commodities.as_ref().map(|market| market.fetched_at),
             entries,
+            names,
+            recipes,
         })
     }
 
@@ -260,29 +291,35 @@ impl DatabaseExportService {
         }))
     }
 
-    /// The craft group of every ranked recipe's output, keyed by output and
-    /// the category the craft was priced in. `ranked` sorts by expected profit,
-    /// so the first row of an output is the recipe its record carries.
-    fn craft_quotes(
+    /// The `names` section (contract §5.12): every exported item the catalog
+    /// knows a display name for, in ascending id order, read in one batched
+    /// catalog call over the exported ids — never one read per record.
+    fn name_entries(
         &self,
-        target: &TargetId,
-    ) -> Result<HashMap<(ItemRef, Category), CraftQuote>, StoreError> {
-        let mut quotes: HashMap<(ItemRef, Category), CraftQuote> = HashMap::new();
-        for row in self.crafts.crafts(target)?.ranked {
-            let Some(output) = row.output else {
-                continue;
-            };
-            let (Some(cost), Some(profit), Some(expected)) = (row.cost, row.profit, row.expected)
-            else {
-                continue;
-            };
-            quotes.entry((row.recipe.item, output.category)).or_insert(CraftQuote {
-                cost,
-                profit,
-                expected_profit: rounded(expected),
-            });
+        entries: &[DatabaseEntry],
+        flavor: &Flavor,
+    ) -> Result<Vec<NameEntry>, StoreError> {
+        let mut ids: Vec<i64> = entries
+            .iter()
+            .filter_map(|entry| match entry.item {
+                ItemRef::Item { item_id } => Some(item_id),
+                ItemRef::Pet { .. } => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(quotes)
+        let names = self.catalog.names_for(flavor, &ids)?;
+        Ok(ids
+            .into_iter()
+            .filter_map(|item_id| {
+                names
+                    .get(&item_id)
+                    .map(|name| NameEntry { item: ItemRef::Item { item_id }, name: name.clone() })
+            })
+            .collect())
     }
 
     /// The category's live deals with their rank: the order the ranking sorts
@@ -304,6 +341,51 @@ impl DatabaseExportService {
             })
             .collect()
     }
+}
+
+/// The craft group of every ranked recipe's output, keyed by output and
+/// the category the craft was priced in. `ranked` sorts by expected profit,
+/// so the first row of an output is the recipe its record carries.
+fn craft_quotes(report: &CraftReport) -> HashMap<(ItemRef, Category), CraftQuote> {
+    let mut quotes: HashMap<(ItemRef, Category), CraftQuote> = HashMap::new();
+    for row in &report.ranked {
+        let Some(output) = &row.output else {
+            continue;
+        };
+        let (Some(cost), Some(profit), Some(expected)) = (row.cost, row.profit, row.expected)
+        else {
+            continue;
+        };
+        quotes.entry((row.recipe.item.clone(), output.category)).or_insert(CraftQuote {
+            cost,
+            profit,
+            expected_profit: rounded(expected),
+        });
+    }
+    quotes
+}
+
+/// The `recipes` section (contract §5.13): the live recipe book, one recipe
+/// per crafted item. The ranked rows come first, so an output crafted by
+/// several recipes keeps the very recipe its record's quote was priced from;
+/// the unranked rows follow, so a recipe the view could not price still
+/// exports. Ascending by item, as the carrier requires.
+fn recipe_lines(report: &CraftReport) -> Vec<Recipe> {
+    let mut seen: HashSet<i64> = HashSet::new();
+    let mut out: Vec<Recipe> = Vec::new();
+    for row in report.ranked.iter().chain(&report.unranked) {
+        let ItemRef::Item { item_id } = row.recipe.item else {
+            continue;
+        };
+        if seen.insert(item_id) {
+            out.push(row.recipe.clone());
+        }
+    }
+    out.sort_by_key(|recipe| match recipe.item {
+        ItemRef::Item { item_id } => item_id,
+        ItemRef::Pet { species, .. } => species,
+    });
+    out
 }
 
 /// Groups flat identities by feed grain and computes every group's span

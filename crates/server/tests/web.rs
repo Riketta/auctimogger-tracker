@@ -187,6 +187,7 @@ fn config(token_env: Option<String>) -> TrackerConfig {
         },
         crafts: amtracker_core::config::CraftsConfig::default(),
         catalog: CatalogConfig::default(),
+        export: amtracker_core::config::ExportConfig::default(),
         targets: vec![TargetConfig {
             id: TargetId(TARGET.into()),
             kind: TargetKind::BlizzardConnectedRealm { region: "us".into(), connected_realm_id: 4 },
@@ -292,6 +293,7 @@ fn test_state_build(
 
 /// Same, with an optional recipe-file watcher attached (the hot-reload
 /// tests); every other fixture runs without one.
+#[allow(clippy::too_many_lines)]
 fn test_state_full(
     token_env: Option<String>,
     item_info: Arc<dyn ItemInfoPort>,
@@ -377,6 +379,7 @@ fn test_state_full(
             metrics,
             opportunities,
             crafts,
+            store.clone(),
             clock.clone(),
             "0.1.0-test",
         )),
@@ -1998,6 +2001,8 @@ async fn feed_downloads_serve_the_published_copies() {
         auctions_at: None,
         commodities_at: None,
         entries: Vec::new(),
+        names: Vec::new(),
+        recipes: Vec::new(),
     };
     let json = FeedCodec.render(&snapshot, FeedFormat::Json).expect("render");
     let lua = FeedCodec.render(&snapshot, FeedFormat::Lua).expect("render");
@@ -2077,6 +2082,8 @@ async fn feed_downloads_refuse_a_file_of_another_feed_version() {
         auctions_at: None,
         commodities_at: None,
         entries: Vec::new(),
+        names: Vec::new(),
+        recipes: Vec::new(),
     };
     let lua = FeedCodec.render(&snapshot, FeedFormat::Lua).expect("render");
     let elsewhere = String::from_utf8(lua)
@@ -3350,6 +3357,8 @@ async fn addon_sync_installs_the_bundle_and_the_markets_from_a_live_server() {
         auctions_at: None,
         commodities_at: None,
         entries: Vec::new(),
+        names: Vec::new(),
+        recipes: Vec::new(),
     };
     let lua = FeedCodec.render(&snapshot, FeedFormat::Lua).expect("render");
     state.publisher.publish(&TargetId(TARGET.into()), FeedFormat::Lua, &lua).expect("publish");

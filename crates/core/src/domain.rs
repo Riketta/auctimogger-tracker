@@ -977,6 +977,23 @@ pub struct DatabaseSnapshot {
     pub commodities_at: Option<i64>,
     /// Every record of the market, sorted by item identity, then category.
     pub entries: Vec<DatabaseEntry>,
+    /// Display names of the exported item records the catalog knows, ascending
+    /// by item id (contract §5.12): the addon's name → id index. Empty when the
+    /// export was built without the reagents sections or the catalog knows none.
+    pub names: Vec<NameEntry>,
+    /// The manual recipe book, one recipe per crafted item, ascending by item
+    /// (contract §5.13): the addon's crafted-item tooltip. Empty without the
+    /// sections or without a book.
+    pub recipes: Vec<Recipe>,
+}
+
+/// One line of the carrier's `names` section (contract §5.12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameEntry {
+    /// The named item.
+    pub item: ItemRef,
+    /// The catalog's display name, in the catalog's locale.
+    pub name: String,
 }
 
 impl DatabaseSnapshot {

@@ -98,7 +98,9 @@ normal for this item, and how do I know this deal is real?"*.
   freshness. Every record carries the span blocks, the live listing and when
 the item was last listed, the item's value and trend, the sold/expired
   evidence, the 30-day position, the vendor price and — where they apply —
-  the craft and the deal rank.
+  the craft and the deal rank. After the records the carrier carries every
+  exported item's name and the recipe book, which the addon's reagent lines
+  read ([feed contract](#feed-contract-v4)).
 - **Watchlist + alerts** — the watchlist page shows live market numbers per entry (batched reads); alert rules (`price-below` and `below-floor` on the cached blocks; `floor-below`, `floor-below-value` and `new-listing-below` on the newest snapshot's live listings — the sniper operands, each fired listing counted once; `sale-rate-above` and `days-since-last-sale-above` on the ledger) are evaluated first after every ingest cycle, with per-rule cooldowns, recorded as event history and delivered via log, Discord webhook or Telegram bot. Each market category only observes while its own feed is younger than `[alerts].max_data_age_secs` (48 h by default, `0` disables) — commodity rules gate on the commodities feed, item/pet rules on the auctions feed — so a silently dead feed can never fire an alert. Alert evaluation runs with ingest cycles: while a source is unreachable, alerts pause with the market itself (data cannot change without successful ingests).
 - **Web UI + JSON API** — dashboard, snapshot browser, name-aware search with
   completions, item detail with interactive 30-day price-band chart (p05–p95,
@@ -162,6 +164,7 @@ only — never put secrets in this file.
 | `crafts.recipes` | absent | path of the manual recipe file (TOML, see `recipes.example.toml` and [Crafting](#crafting-recipe-file)); re-read when the file changes on disk. Without it `/crafts` has no recipes |
 | `crafts.min_sale_rate` | `0.2` | crafted items below this 14-day sale rate are not ranked as efficient crafts |
 | `crafts.ah_cut_percent` | `5.0` | auction-house cut taken off the output value |
+| `export.reagents` | `true` | whether the market feed carries the two reagents sections the addon's reagent tooltip reads ([feed contract](#feed-contract-v4)): `names`, every exported item's display name (about 190 KB per 7,600 records), and `recipes`, the recipe book. Off, the feed reads as it did before the sections existed |
 | `[logging]` | absent | optional file logging: `dir` (created at boot, failure aborts), `rotation` = `daily`\|`never`, independent `level` (EnvFilter directives) |
 | `[sentry]` | absent | optional Sentry/GlitchTip reporting: `dsn` (empty = off), `environment`, `traces_sample_rate` (0.0..=1.0; absent = error-only) |
 | `[[targets]]` | — | see below |
@@ -405,6 +408,23 @@ recipe. Several recipes may craft one item (alternative reagent sets) — each
 is its own row. `recipes.example.toml` in the repository is a commented
 template.
 
+Writing a book by hand needs the reagents of each craft. The game will
+print them for a recipe your character knows: open the profession window and
+run, with the recipe's **spell** id (Wowhead's "Teaches" link on the pattern's
+page, or one of the ids `C_TradeSkillUI.GetFilteredRecipeIDs()` lists),
+
+```lua
+/run local s=C_TradeSkillUI.GetRecipeSchematic(18401,false) print(s.name,s.outputItemID,s.quantityMin,s.quantityMax)
+/run local s=C_TradeSkillUI.GetRecipeSchematic(18401,false) for _,r in ipairs(s.reagentSlotSchematics) do print(r.reagentType,r.required,r.quantityRequired,r.reagents[1] and r.reagents[1].itemID) end
+```
+
+which prints the output item id, the `makes` range and every reagent slot's
+item id and quantity (`reagentType` 1 = basic, the required ones). On the
+Forever flavor the window lists **learned** recipes only; the rest of the book
+is written from Wowhead's "Reagents" table. The book also ships in every
+market feed as its `recipes` section, so the addon can show a crafted item's
+reagents in the game ([feed contract](#feed-contract-v4)).
+
 `/crafts?target=` then prices every recipe on that target:
 
 - **value 7d** — the output's quantity-weighted 7-day median unit price,
@@ -466,8 +486,22 @@ local m = A.BeginMarket({
 m.items[25] = "…"                  -- one packed record per identity
 m.commodities[191460] = "…"
 m.pets[2546] = "…"                 -- pets are keyed by species
+m.names = m.names or {}            -- only when there are names: the guard an older addon needs
+m.names[25] = "Vanish"
+m.recipes = m.recipes or {}
+m.recipes[14048] = "14047:5"    -- crafted item: reagent:qty, ...; *makes when it is not 1
 A.EndMarket()
 ```
+
+After the records come two optional sections (SPEC 5.12 and 5.13), each present
+only when it has entries and opened by a guard line that lets an addon built
+before the section load the file and ignore it. `names` gives every exported
+item the catalog's display name — about 190 KB for a 7,600-record market — so
+the addon can turn a *name* into an *id* where the game shows only names (the
+reagents listed in a recipe item's tooltip). `recipes` is the manual recipe
+book, one line per crafted item, for the addon's crafted-item tooltip.
+`[export].reagents = false` drops both. Both reach `feed.json` as the
+`names` and `recipes` keys.
 
 A record holds the four span blocks (`d1`/`d7`/`d14`/`d30`: `n, min, p05,
 p25, median, p75, p95, max, mad, vwap, qtySum, listingCount`, `saleRate`,

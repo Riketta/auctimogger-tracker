@@ -86,6 +86,13 @@ weights = { discount = 0.4, sale = 0.3, churn = 0.2, stability = 0.1 }
 # min_sale_rate = 0.2     # outputs below this 14-day sale rate are not ranked
 # ah_cut_percent = 5.0    # house cut taken off the output value
 
+# Market feed: the two reagents sections the addon's reagent tooltip reads
+# (addon/SPEC.md 5.12 and 5.13) - `names`, every exported item's display name
+# (about 190 KB per 7,600 records), and `recipes`, the recipe book above.
+# Absent = both on. Off, the feed reads as it did before the sections existed.
+# [export]
+# reagents = false
+
 # Alert rules (per target, managed on the /alerts page or via the API) are
 # evaluated after every ingest cycle. A fired rule re-fires at most once per
 # cooldown window. Rules are skipped while a target's newest feed snapshot is

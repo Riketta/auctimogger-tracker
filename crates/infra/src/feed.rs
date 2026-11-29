@@ -22,6 +22,7 @@ use amtracker_core::{
         FeedFormat,
         ItemRef,
         PublishedFeed,
+        Recipe,
         TargetId,
     },
     error::{
@@ -174,19 +175,115 @@ fn carrier_order(
     Ok(order)
 }
 
+/// The item id a section line is keyed by, or the refusal: a pet has no name
+/// line (it has no item id to resolve a name to) and is never a recipe's
+/// output or reagent.
+fn section_key(section: &str, item: &ItemRef) -> Result<i64, RenderError> {
+    match item {
+        ItemRef::Item { item_id } => Ok(*item_id),
+        ItemRef::Pet { species, .. } => Err(RenderError(format!(
+            "{section} entry for pet species {species}: a pet has no item id"
+        ))),
+    }
+}
+
+/// Checks the two sections after the records (contract §5.12, §5.13): keys
+/// must ascend within each — a key twice would overwrite another line in
+/// Lua — and every key and reagent is an item.
+fn section_order(snapshot: &DatabaseSnapshot) -> Result<(), RenderError> {
+    let mut previous: Option<i64> = None;
+    for entry in &snapshot.names {
+        let key = section_key("names", &entry.item)?;
+        if let Some(earlier) = previous {
+            if key <= earlier {
+                return Err(RenderError(format!(
+                    "names entry for {key} follows {earlier}: keys must ascend"
+                )));
+            }
+        }
+        previous = Some(key);
+    }
+    let mut previous: Option<i64> = None;
+    for recipe in &snapshot.recipes {
+        let key = section_key("recipes", &recipe.item)?;
+        if let Some(earlier) = previous {
+            if key <= earlier {
+                return Err(RenderError(format!(
+                    "recipes entry for {key} follows {earlier}: keys must ascend"
+                )));
+            }
+        }
+        previous = Some(key);
+    }
+    Ok(())
+}
+
+/// The text of one `recipes` line (contract §5.13): `reagent:qty` pairs in
+/// book order joined by commas, then `*makes` when a make yields more than one.
+fn recipe_text(recipe: &Recipe) -> Result<String, RenderError> {
+    let mut text = String::new();
+    for (index, reagent) in recipe.reagents.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        // `String`'s `fmt::Write` impl is infallible.
+        let _ = write!(text, "{}:{}", section_key("recipes reagent", &reagent.item)?, reagent.qty);
+    }
+    if recipe.makes != 1 {
+        // `String`'s `fmt::Write` impl is infallible.
+        let _ = write!(text, "*{}", recipe.makes);
+    }
+    Ok(text)
+}
+
+/// Appends the two sections to a carrier: a section that is empty renders
+/// nothing at all — not even its guard line — so a carrier without reagents
+/// data reads exactly as it did before the sections existed. A section with
+/// entries opens with its guard line, which lets an addon built before the
+/// section load the file and ignore it.
+fn lua_sections(out: &mut String, snapshot: &DatabaseSnapshot) -> Result<(), RenderError> {
+    if !snapshot.names.is_empty() {
+        out.push_str("m.names = m.names or {}\n");
+        for entry in &snapshot.names {
+            // `String`'s `fmt::Write` impl is infallible.
+            let _ = writeln!(
+                out,
+                "m.names[{}] = {}",
+                section_key("names", &entry.item)?,
+                lua_string_literal(&entry.name)
+            );
+        }
+    }
+    if !snapshot.recipes.is_empty() {
+        out.push_str("m.recipes = m.recipes or {}\n");
+        for recipe in &snapshot.recipes {
+            // `String`'s `fmt::Write` impl is infallible.
+            let _ = writeln!(
+                out,
+                "m.recipes[{}] = \"{}\"",
+                section_key("recipes", &recipe.item)?,
+                recipe_text(recipe)?
+            );
+        }
+    }
+    Ok(())
+}
+
 impl FeedCodec {
     /// Renders a database snapshot as the v4 carrier (`feed.lua`): two comment
     /// lines, the market header, one record per line (`items`, then
-    /// `commodities`, then `pets`, each ascending by key) and the closing call
-    /// (`addon/SPEC.md`, section 5.2). Pure ASCII, and deterministic: a
+    /// `commodities`, then `pets`, each ascending by key), the two reagents
+    /// sections when they hold entries (`addon/SPEC.md`, section 5.2, 5.12,
+    /// 5.13) and the closing call. Pure ASCII, and deterministic: a
     /// snapshot renders byte-for-byte identically every time.
     ///
     /// # Errors
     ///
     /// Returns `RenderError` when the snapshot would publish a wrong file (see
-    /// [`carrier_order`]).
+    /// [`carrier_order`] and [`section_order`]).
     pub fn carrier(snapshot: &DatabaseSnapshot) -> Result<Vec<u8>, RenderError> {
         let order = carrier_order(snapshot)?;
+        section_order(snapshot)?;
         let mut out = String::new();
         // `String`'s `fmt::Write` impl is infallible.
         let _ = writeln!(
@@ -232,6 +329,7 @@ impl FeedCodec {
                 record::encode(&entry.record)
             );
         }
+        lua_sections(&mut out, snapshot)?;
         out.push_str("A.EndMarket()\n");
         Ok(out.into_bytes())
     }
@@ -249,6 +347,7 @@ impl FeedCodec {
     /// encoding.
     pub fn json_twin(snapshot: &DatabaseSnapshot) -> Result<Vec<u8>, RenderError> {
         let order = carrier_order(snapshot)?;
+        section_order(snapshot)?;
         // The twin shows what a decoder reads, so every record travels through
         // the codec first. The decoded records must outlive the entries that
         // borrow them.
@@ -283,8 +382,11 @@ mod twin {
         DatabaseSnapshot,
         DealMark,
         ItemRecord,
+        ItemRef,
         LiveQuote,
         MetricBlock,
+        NameEntry,
+        Recipe,
         Span,
     };
     use serde::{
@@ -308,6 +410,12 @@ mod twin {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub commodities_at: Option<i64>,
         pub items: Vec<Entry<'a>>,
+        /// Contract §5.12: `{ "25": "Vanish" }`, keys in the carrier's
+        /// (ascending) order — a map, so the twin reads as the carrier does.
+        #[serde(serialize_with = "serialize_names")]
+        pub names: &'a [NameEntry],
+        /// Contract §5.13: one object per recipe, ascending by `itemID`.
+        pub recipes: Vec<RecipeJson>,
     }
 
     impl<'a> Document<'a> {
@@ -328,6 +436,8 @@ mod twin {
                 auctions_at: snapshot.auctions_at,
                 commodities_at: snapshot.commodities_at,
                 items,
+                names: &snapshot.names,
+                recipes: snapshot.recipes.iter().map(RecipeJson::from).collect(),
             }
         }
     }
@@ -552,6 +662,67 @@ mod twin {
         }
         map.end()
     }
+
+    /// One recipe of contract §5.13: the crafted item, what one make yields,
+    /// and the reagents in book order.
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub(super) struct RecipeJson {
+        #[serde(rename = "itemID")]
+        pub item_id: i64,
+        pub makes: i64,
+        pub reagents: Vec<ReagentJson>,
+    }
+
+    impl From<&Recipe> for RecipeJson {
+        fn from(recipe: &Recipe) -> Self {
+            Self {
+                item_id: match recipe.item {
+                    ItemRef::Item { item_id } => item_id,
+                    ItemRef::Pet { species, .. } => species,
+                },
+                makes: recipe.makes,
+                reagents: recipe
+                    .reagents
+                    .iter()
+                    .map(|reagent| ReagentJson {
+                        item_id: match reagent.item {
+                            ItemRef::Item { item_id } => item_id,
+                            ItemRef::Pet { species, .. } => species,
+                        },
+                        qty: reagent.qty,
+                    })
+                    .collect(),
+            }
+        }
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub(super) struct ReagentJson {
+        #[serde(rename = "itemID")]
+        pub item_id: i64,
+        pub qty: i64,
+    }
+
+    /// The names section as one object keyed by decimal item id, in the
+    /// carrier's order (ascending, as the snapshot holds it) rather than the
+    /// string order a map would sort itself into.
+    fn serialize_names<S: serde::Serializer>(
+        names: &[NameEntry],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error as _;
+
+        let mut map = serializer.serialize_map(Some(names.len()))?;
+        for entry in names {
+            let ItemRef::Item { item_id } = entry.item else {
+                return Err(S::Error::custom("a pet has no name line"));
+            };
+            map.serialize_entry(&item_id.to_string(), &entry.name)?;
+        }
+        map.end()
+    }
 }
 
 // --------------------------------------------------------------- publisher
@@ -673,6 +844,9 @@ mod database_tests {
         LiveQuote,
         MarketMeta,
         MetricBlock,
+        NameEntry,
+        Reagent,
+        Recipe,
         SeenListing,
         Span,
         TargetId,
@@ -807,6 +981,8 @@ mod database_tests {
             auctions_at: Some(1_795_558_000),
             commodities_at: Some(1_795_556_000),
             entries,
+            names: Vec::new(),
+            recipes: Vec::new(),
         }
     }
 
@@ -1079,6 +1255,114 @@ mod database_tests {
         assert_eq!(
             FeedCodec::carrier(&snapshot(vec![entry])),
             Err(RenderError("items entry for 25 has no span".into()))
+        );
+    }
+
+    // --------------------------------------------------------------- sections
+
+    fn name(id: i64, name: &str) -> NameEntry {
+        NameEntry { item: ItemRef::Item { item_id: id }, name: name.into() }
+    }
+
+    fn recipe(item: i64, makes: i64, reagents: &[(i64, i64)]) -> Recipe {
+        Recipe {
+            item: ItemRef::Item { item_id: item },
+            makes,
+            reagents: reagents
+                .iter()
+                .map(|(item, qty)| Reagent { item: ItemRef::Item { item_id: *item }, qty: *qty })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn empty_sections_render_nothing() {
+        // Not even a guard line: a carrier without reagents data is byte for
+        // byte the carrier of before the sections existed.
+        let snapshot = snapshot(vec![item(25, Category::Item)]);
+        let text = carrier_text(&snapshot);
+        assert!(text.ends_with("A.EndMarket()\n"));
+        assert!(!text.contains("m.names"), "{text}");
+        assert!(!text.contains("m.recipes"), "{text}");
+        // The twin always carries the two keys: empty when there are none.
+        let value: serde_json::Value =
+            serde_json::from_str(&twin_text(&snapshot)).expect("valid json");
+        assert_eq!(value["names"], serde_json::json!({}));
+        assert_eq!(value["recipes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn the_sections_render_after_the_records_behind_their_guards() {
+        let mut snapshot = snapshot(vec![item(25, Category::Item), pet(2546)]);
+        snapshot.names = vec![name(25, "Vanish"), name(2589, "Linen \"Cloth\"\n")];
+        snapshot.recipes =
+            vec![recipe(14_048, 1, &[(14_047, 5)]), recipe(34_335, 5, &[(34_336, 2), (19_440, 1)])];
+        let text = carrier_text(&snapshot);
+        let expected = format!(
+            "m.pets[2546] = \"{}\"\nm.names = m.names or {{}}\nm.names[25] = \"Vanish\"\nm.names[2589] = \"Linen \\\"Cloth\\\"\\010\"\nm.recipes = m.recipes or {{}}\nm.recipes[14048] = \"14047:5\"\nm.recipes[34335] = \"34336:2,19440:1*5\"\nA.EndMarket()\n",
+            record::encode(&pet(2546).record)
+        );
+        assert!(text.ends_with(&expected), "{text}");
+        assert!(text.is_ascii(), "the carrier is pure ASCII");
+    }
+
+    #[test]
+    fn the_twin_carries_the_sections_in_the_carriers_order() {
+        let mut snapshot = snapshot(vec![item(25, Category::Item)]);
+        // Ascending, as the renderer insists.
+        snapshot.names = vec![name(25, "A"), name(117, "B"), name(2589, "C")];
+        snapshot.recipes = vec![recipe(14_048, 1, &[(14_047, 5)])];
+        let text = twin_text(&snapshot);
+        let value: serde_json::Value = serde_json::from_str(&text).expect("valid json");
+        assert_eq!(value["names"]["117"], "B");
+        assert_eq!(value["names"]["25"], "A");
+        assert_eq!(value["names"]["2589"], "C");
+        // Numeric order, as the carrier writes it — not the string order
+        // ("117" < "25") a map would sort itself into.
+        assert!(keys_in_order(&text, &["25", "117", "2589"]));
+        assert_eq!(value["recipes"][0]["itemID"], 14_048);
+        assert_eq!(value["recipes"][0]["makes"], 1);
+        assert_eq!(value["recipes"][0]["reagents"][0]["itemID"], 14_047);
+        assert_eq!(value["recipes"][0]["reagents"][0]["qty"], 5);
+        // Both after the records.
+        let items = text.find("\"items\"").expect("items");
+        let names = text.find("\"names\"").expect("names");
+        let recipes = text.find("\"recipes\"").expect("recipes");
+        assert!(items < names && names < recipes);
+    }
+
+    #[test]
+    fn sections_refuse_pets_and_keys_out_of_order() {
+        let mut snapshot = snapshot(vec![]);
+        snapshot.names = vec![name(2589, "a"), name(25, "b")];
+        assert_eq!(
+            FeedCodec::carrier(&snapshot),
+            Err(RenderError("names entry for 25 follows 2589: keys must ascend".into()))
+        );
+        assert!(FeedCodec::json_twin(&snapshot).is_err());
+        snapshot.names = Vec::new();
+        snapshot.recipes = vec![recipe(25, 1, &[]), recipe(25, 1, &[])];
+        assert_eq!(
+            FeedCodec::carrier(&snapshot),
+            Err(RenderError("recipes entry for 25 follows 25: keys must ascend".into()))
+        );
+        assert!(FeedCodec::json_twin(&snapshot).is_err());
+        snapshot.recipes = vec![Recipe {
+            item: ItemRef::Pet { species: 9, level: 0, quality: 0, breed: 0 },
+            makes: 1,
+            reagents: vec![],
+        }];
+        assert_eq!(
+            FeedCodec::carrier(&snapshot),
+            Err(RenderError("recipes entry for pet species 9: a pet has no item id".into()))
+        );
+        snapshot.names = vec![NameEntry {
+            item: ItemRef::Pet { species: 9, level: 0, quality: 0, breed: 0 },
+            name: "Cage".into(),
+        }];
+        assert_eq!(
+            FeedCodec::carrier(&snapshot),
+            Err(RenderError("names entry for pet species 9: a pet has no item id".into()))
         );
     }
 
@@ -1442,6 +1726,11 @@ mod database_tests {
             text.starts_with("{\n  \"version\": 4,\n  \"trackerVersion\": \"0.1.0\",\n"),
             "{text}"
         );
-        assert!(text.ends_with("\n  ]\n}"), "no trailing newline: the file is the document");
+        // The items, then the two sections of the carrier, then the document's
+        // own close: no trailing newline, the file is the document.
+        assert!(
+            text.ends_with("\n  ],\n  \"names\": {},\n  \"recipes\": []\n}"),
+            "no trailing newline: the file is the document: {text}"
+        );
     }
 }

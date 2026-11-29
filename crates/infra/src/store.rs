@@ -3729,6 +3729,39 @@ impl ItemCatalogRepository for SqliteStore {
         }
         Ok(out)
     }
+
+    fn names_for(
+        &self,
+        flavor: &Flavor,
+        item_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, String>, StoreError> {
+        /// Ids per query — same chunking rationale as `sale_rates_by_id`.
+        const NAMES_CHUNK: usize = 500;
+        let conn = self.open_transaction();
+        let mut out = std::collections::HashMap::new();
+        for chunk in item_ids.chunks(NAMES_CHUNK) {
+            let placeholders = std::iter::repeat_n("?", chunk.len()).collect::<Vec<_>>().join(", ");
+            // The (flavor, item_id) primary key serves the whole filter.
+            let sql = format!(
+                "SELECT item_id, name FROM item_catalog
+                 WHERE flavor = ? AND item_id IN ({placeholders})"
+            );
+            let mut params: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() + 1);
+            params.push(rusqlite::types::Value::Text(flavor.as_str().to_string()));
+            for id in chunk {
+                params.push(rusqlite::types::Value::Integer(*id));
+            }
+            let mut statement = conn.prepare(&sql).map_err(|e| backend("prepare names_for", e))?;
+            let rows = statement
+                .query(rusqlite::params_from_iter(params.iter()))
+                .map_err(|e| backend("query names_for", e))?
+                .mapped(|row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| backend("names_for row", e))?;
+            out.extend(rows);
+        }
+        Ok(out)
+    }
 }
 
 /// Maps one row of the unified catalog queries (`id, name, kind,
