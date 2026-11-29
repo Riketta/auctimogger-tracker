@@ -4,12 +4,16 @@ An in-game World of Warcraft addon that shows the auction house data of
 [auctimogger-tracker](https://github.com/Riketta/auctimogger-tracker) on every
 item tooltip: the cheapest buyout right now, what the item sells for, how
 often it sells, its 30-day low, the profit in crafting it and where it ranks
-among the tracker's deals — and the same item on your other realms.
+among the tracker's deals — and the same item on your other realms. On a
+recipe, or an item the tracker's recipe book crafts, it also prices the
+reagents.
 
 The game's own tooltip is never modified. The addon adds a panel of its own
 beside it.
 
 - One packed market file per realm, up to six loaded side by side.
+- The reagents of a recipe at their latest price — read from the recipe
+  item's own tooltip, or from the tracker's recipe book.
 - No auction house queries and nothing saved: market data lives in the files
   alone and never reaches SavedVariables.
 - Ships with the tracker: the server embeds the addon, so what it serves
@@ -125,6 +129,7 @@ With the standard preset and every optional line on, the panel reads:
  30-day low                 350g  · 80% of days higher
  30 days                    [ sparkline: 30 bars, lowest daily ask ]
  Crafting                   2100g → +1900g  (exp. +684g)
+ Reagents                   1890g  (p05 cost · 4 reagents · output 402g 10s)
  Deal                       #12 · 38% under value · score 0.71
  forever-eu-pvp-horde       442g 31s  +10%
  forever-eu-pvp-blackwater  382g  -5%
@@ -147,6 +152,7 @@ client reports as collapsed shows the three bold lines only.
 | 30-day low | The lowest ask of the previous 30 days, and on how many of those days the lowest ask was higher than today's floor. |
 | 30 days | The lowest daily ask of the previous 30 days, oldest first. |
 | Crafting | What one make costs in reagents, the profit at the market value after the auction house cut, and that profit times the sale rate. Losses in red. |
+| Reagents | The same make's reagents, each at its **latest p05** — the sniping level, as `Live p05` above — summed, with how many reagents are priced and the crafted item's market value. Shown on a recipe item and on an item the tracker's recipe book crafts; see [Reagents](#reagents). |
 | Deal | For a live deal: its rank among the category's deals, how far under the market value it is, and its score. |
 | Other markets | One line per other loaded market that has the item: its market value and the difference against the primary's. |
 
@@ -178,6 +184,55 @@ client's own gold, silver and copper icons instead of `380g 50s` text, in the
 tooltip and in chat. It needs a client with `GetMoneyString`; without it the
 command says so and prices stay as text.
 
+### Reagents
+
+Two things carry a recipe's reagents, and the addon asks both:
+
+- **The recipe book.** The tracker's recipe file (`[crafts].recipes`) ships
+  inside every market file, and an item it crafts gets its reagents from the
+  book — exact, with every reagent's item id. This answers first.
+- **The recipe item's own tooltip.** A `Pattern: …`, a `Recipe: …`, anything
+  whose tooltip says `Use: Teaches you …` over a reagent line: the addon reads
+  that line and turns each reagent's *name* into an item id through the market
+  file's `names`, then through the client's item cache. A reading is a
+  heuristic with a switch of its own, below.
+
+Every reagent is priced at its **latest p05**: `Live p05`, else the newest
+span's. The sum is labelled a **p05 cost** on purpose — what one make would
+cost if every unit filled at the 5th percentile. That is the sniping level,
+not the `Crafting` line's cost, which prices each reagent at its 7-day value
+or, where the book crafts it, at whichever of that and its craft cost is
+lower. A reagent the market never priced keeps its name with a dim `—`; the
+summary says `N of M reagents`, or `unpriced` when nothing is priced. Hold
+**Shift** for one line per reagent:
+
+```
+ Reagents (p05)             12g 34s
+   Bolt of Runecloth  ×7     7g
+   Ironweb Spider Silk ×2   3g 20s
+   Rugged Leather  ×4        2g 14s
+   Rune Thread               —
+ Crafts                     Runecloth Shoulders  2g 50s
+```
+
+`Crafts` names a recipe item's output with its market value; `×qty` is left
+out for a single unit.
+
+The line is one of the optional lines: `/amdb reagents on|off`, the panel's
+`Reagents` box, the presets and `/amdb lines` all reach it. The tooltip
+reading has its own switch, `/amdb reagents tooltip on|off` (the panel's
+**Parse recipe tooltips** box): off, the book still answers and a recipe
+item shows nothing. `/amdb reagents` alone prints the state — the two
+switches, the primary market's name and recipe counts, and the size of the
+client's item index, which the addon builds in the background after the
+first name the market file lacked.
+
+Two things to know. The panel only appears for an item the primary market has
+a record for, so a recipe never seen on the auction house gets no reagents
+either. And the tooltip reading keys on the client's own `Use:` label and
+resolves at least one reagent or answers nothing — a line in another layout
+is passed over, not guessed at.
+
 ## Commands
 
 `/amdb`, alias `/auctimoggerdb`.
@@ -190,9 +245,12 @@ command says so and prices stay as text.
 | `market <target>` | Choose this character's primary market. |
 | `lines` | List the optional lines and their state. |
 | `basic` / `standard` | Presets: the optional lines all off / all on. |
-| `<line> on` / `<line> off` | One optional line: `p05`, `sold`, `lastSale`, `listed`, `low`, `sparkline`, `craft`, `deal`, `markets`. |
+| `<line> on` / `<line> off` | One optional line: `p05`, `sold`, `lastSale`, `listed`, `low`, `sparkline`, `craft`, `reagents`, `deal`, `markets`. |
 | `shift on` / `shift off` | Whether Shift shows the detail block. |
 | `coins on` / `coins off` | Prices as coin icons instead of text. |
+| `reagents` | The reagent lines' state: the two switches below, the primary market's name and recipe counts, and the size of the client's item index. |
+| `reagents on` / `reagents off` | The `Reagents` line and its Shift block. |
+| `reagents tooltip on` / `reagents tooltip off` | Whether a recipe item's own tooltip is read for reagents. The recipe book still answers. |
 | `decode <item>` | Debug: every decoded field of the item, from an id, a link or an `item:` string. An absent field prints `-`. |
 | `help` | The list above. |
 
@@ -202,8 +260,9 @@ and shared across the account; the primary market is per character.
 ## Options panel
 
 Interface → Options → AddOns → AuctiMogger Database: the master switch, the
-presets, one checkbox per optional line, the Shift detail, the coin icons and
-the primary-market picker. The panel and the command change the same settings
+presets, one checkbox per optional line (`Reagents` among them), the Shift
+detail, the coin icons, the **Parse recipe tooltips** switch and the
+primary-market picker. The panel and the command change the same settings
 through the same path, so a change made in one shows in the other without a
 reload.
 
@@ -221,6 +280,7 @@ the command covers everything.
 | `rejected: …` | A slot file is not a feed this version reads: another version, a malformed header, a clock more than five minutes ahead, or a truncated download. | Update the tracker, then download again. |
 | `replaces slot N` | The same market arrived from two slots; the later slot won. | Delete one of the two files. |
 | `dropped: N` | N records of a market failed to decode and were skipped; the rest loaded. | Update the tracker, then download again. |
+| `<market>: N name(s), M recipe(s) dropped (malformed sections)` | Entries of the market file's `names` or `recipes` section failed to parse and were skipped; the records loaded and the rest of both sections is in use. | Update the tracker, then download again. |
 | `no options panel on this client — the /amdb command covers everything` | The client has no settings API. | Use `/amdb`. |
 | `this client has no GetMoneyString: prices stay in text` | The client cannot draw coin icons. | Leave prices as text. |
 
@@ -271,6 +331,12 @@ scripts/               ci_local.sh, bootstrap-tools.sh and the guards they run
 tools/                 gitignored: StyLua and LuaLS, fetched by bootstrap-tools.sh
 SPEC.md                the contract: the feed format, every module, the test plan
 ```
+
+`Core/reagents/` and `Adapters/reagents_game.lua` are the reagent lines'
+subsystem, built as an island: the core defines the ports, one adapter reads
+the client's item cache, and a single line of `bootstrap.lua` wires it into
+the tooltip. It is switched off by a line key, deleted as a folder and a
+wiring line, and swapped by implementing its source port (SPEC 7.12).
 
 Every gate green before a commit:
 
