@@ -62,18 +62,20 @@ local POTION = {
 
 ---@param lines string[]|nil
 ---@param useLabel string|nil
+---@param market table|nil the market; MARKET when absent
 ---@return AmdbRecipe|nil recipe
-local function lookup(lines, useLabel)
+local function lookup(lines, useLabel, market)
     local source = TooltipSource.new({ resolver = FeedNames.new(), useLabel = useLabel })
-    return source:lookup({ itemID = 14504, lines = lines }, MARKET)
+    return source:lookup({ itemID = 14504, lines = lines }, market or MARKET)
 end
 
 --- `lookup`, insisting on a recipe: for the tests that read its fields.
 ---@param lines string[]|nil
 ---@param useLabel string|nil
+---@param market table|nil
 ---@return AmdbRecipe recipe
-local function must(lines, useLabel)
-    local recipe = lookup(lines, useLabel)
+local function must(lines, useLabel, market)
+    local recipe = lookup(lines, useLabel, market)
     assert.is_not_nil(recipe, "the tooltip spells a recipe")
     ---@type AmdbRecipe
     return recipe
@@ -169,6 +171,45 @@ describe("TooltipSource", function()
             { name = "Briarthorn", qty = 1, item = 2453 },
             { name = "Empty Vial", qty = 1, item = 2428 },
         }, recipe.reagents)
+    end)
+
+    it("anchors on the skill requirement under the reagent line, names resolving or not", function()
+        -- The layout stands on its own: a feed without names still shows the
+        -- reagents by name, unpriced.
+        local recipe = must(POTION, nil, { names = {} })
+        assert.same({
+            { name = "Swiftthistle", qty = 1, item = nil },
+            { name = "Briarthorn", qty = 1, item = nil },
+            { name = "Empty Vial", qty = 1, item = nil },
+        }, recipe.reagents)
+        assert.is_nil(recipe.crafted)
+        assert.is_nil(recipe.craftedName)
+    end)
+
+    it("the layout wins over a crafted item's Use: whose next line happens to resolve", function()
+        local recipe = must({
+            "Recipe: Bolt of Runecloth",
+            "",
+            "Bolt of Runecloth",
+            "Use: Wraps you in Bolt of Runecloth.",
+            "Bolt of Runecloth",
+            "Requires Level 5",
+            "Use: Teaches you how to tailor Bolt of Runecloth.",
+            "Rune Thread",
+            "Requires Tailoring (60)",
+        })
+        assert.same({ { name = "Rune Thread", qty = 1, item = 14341 } }, recipe.reagents)
+    end)
+
+    it("a recipe without a reagent line: the requirement under the trigger is no reagent line", function()
+        assert.is_nil(lookup({
+            "Recipe: Bolt of Runecloth",
+            "",
+            "Bolt of Runecloth",
+            "Use: Teaches you how to tailor Bolt of Runecloth.",
+            "Requires Tailoring (260)",
+            "Sell Price: 40",
+        }))
     end)
 
     it("passes over every Use: line whose next line names nothing", function()

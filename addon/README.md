@@ -229,9 +229,11 @@ first name the market file lacked.
 
 Two things to know. The panel only appears for an item the primary market has
 a record for, so a recipe never seen on the auction house gets no reagents
-either. And the tooltip reading keys on the client's own `Use:` label and
-resolves at least one reagent or answers nothing — a line in another layout
-is passed over, not guessed at.
+either. And the tooltip reading is anchored on the game's layout — the
+reagent line is the one above `Requires <profession> (<skill>)` — so it
+shows the reagents by name even before a price resolves (an older market file
+without `names`, or a reagent the market never saw); a tooltip laid out
+another way is passed over, not guessed at.
 
 ## Commands
 

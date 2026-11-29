@@ -62,17 +62,30 @@ local function useLines(lines, label)
     return out
 end
 
---- How many of the resolved pieces name an item.
----@param reagents AmdbReagent[]
----@return integer resolved
-local function resolvedCount(reagents)
-    local resolved = 0
-    for index = 1, #reagents do
-        if reagents[index].item ~= nil then
-            resolved = resolved + 1
-        end
+--- The reagent line under a `Use:` line: the next line, when it is neither
+--- blank nor another `Use:` line.
+---@param lines string[]
+---@param use table `{ index, trigger }`
+---@param label string
+---@return string|nil line
+local function reagentLineOf(lines, use, label)
+    local line = lines[use.index + 1]
+    if line == nil or trim(line) == "" or trim(line):sub(1, #label) == label then
+        return nil
     end
-    return resolved
+    return line
+end
+
+--- Whether a line reads as the client's skill requirement, `Requires
+--- <profession> (<skill>)`: whatever leads it, a number in parentheses ends
+--- it. A recipe item is laid out as the trigger, the reagent line, then this
+--- line - in every recipe tooltip seen (Appendix A) - so it confirms a
+--- trigger with no name having to resolve.
+---@param text any
+---@return boolean skill
+local function skillRequirement(text)
+    local lead = trim(text):match("^(.-) %((%d+)%)$")
+    return lead ~= nil and lead ~= ""
 end
 
 --- The first non-blank line after the first blank line: where a recipe
@@ -115,6 +128,19 @@ local function pieces(text)
         end
     end
     return out
+end
+
+--- How many of the resolved pieces name an item.
+---@param reagents AmdbReagent[]
+---@return integer resolved
+local function resolvedCount(reagents)
+    local resolved = 0
+    for index = 1, #reagents do
+        if reagents[index].item ~= nil then
+            resolved = resolved + 1
+        end
+    end
+    return resolved
 end
 
 --- Resolves every piece through the resolver, merging a piece that resolves
@@ -169,18 +195,31 @@ function TooltipSource:lookup(query, market)
     if lines == nil or #lines == 0 or market == nil then
         return nil
     end
-    -- Every `Use:` line in turn: the reagent line is the first one after a
-    -- `Use:` whose pieces resolve. The crafted item's own `Use:` (a potion's
-    -- effect) is followed by a requirement line, which names nothing and is
-    -- passed over; the first in-game potion showed the first `Use:` taken.
+    -- The recipe's `Use:` line, two ways. First by the layout: the trigger,
+    -- the reagent line, then `Requires <profession> (<skill>)`. That stands
+    -- with no name resolving, so the reagents show by name, unpriced, on a
+    -- feed without names. Failing that, the first `Use:` whose next line
+    -- resolves at least one reagent: the layout is one client's, the
+    -- resolution is not. Either way the crafted item's own `Use:` (a potion's
+    -- effect) is passed over.
+    local uses = useLines(lines, self.useLabel)
     local reagents, trigger = nil, nil
-    for _, use in ipairs(useLines(lines, self.useLabel)) do
-        local reagentLine = lines[use.index + 1]
-        if trim(reagentLine) ~= "" then
-            local tried = resolvePieces(pieces(reagentLine), self.resolver, market)
-            if resolvedCount(tried) > 0 then
-                reagents, trigger = tried, use.trigger
-                break
+    for _, use in ipairs(uses) do
+        local line = reagentLineOf(lines, use, self.useLabel)
+        if line ~= nil and skillRequirement(lines[use.index + 2]) then
+            reagents, trigger = resolvePieces(pieces(line), self.resolver, market), use.trigger
+            break
+        end
+    end
+    if reagents == nil then
+        for _, use in ipairs(uses) do
+            local line = reagentLineOf(lines, use, self.useLabel)
+            if line ~= nil then
+                local tried = resolvePieces(pieces(line), self.resolver, market)
+                if resolvedCount(tried) > 0 then
+                    reagents, trigger = tried, use.trigger
+                    break
+                end
             end
         end
     end

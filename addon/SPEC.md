@@ -1685,22 +1685,32 @@ Pure. Input: `query.lines` (nil → nil). `useLabel` is the client's `Use:`
 string as the adapter read it (`USE_COLON` where the client has the global,
 else the literal `Use:`).
 
-1. Every `Use:` line in ascending order: the first line that starts with the
-   label after trimming, then the next, and so on. A crafted item can carry
-   a `Use:` of its own above the recipe's — a potion's effect (Appendix A,
-   the second fixture) — so the recipe's is not always the first. What
-   follows the label is the trigger text.
-2. For each, the reagent line is the next line; blank or absent → that
-   `Use:` is passed over (a summon toy's `Use:` has no reagents).
-3. Pieces of that line: split on `", "`. A piece `name (n)` is name and n; a
-   piece without that suffix is a name with qty 1. Names are trimmed.
+The client lays a recipe item out as the crafted item's block, then the
+trigger line, the reagent line and `Requires <profession> (<skill>)` — in
+every recipe tooltip seen (Appendix A). A crafted item can carry a `Use:`
+of its own above the trigger — a potion's effect — so the trigger is not
+always the first `Use:` line. It is found two ways:
+
+1. **By the layout.** Every `Use:` line in ascending order; the one whose
+   next line is neither blank nor another `Use:` line and whose second next
+   line reads as a skill requirement — whatever leads it, a number in
+   parentheses ends it — is the trigger. That stands with no name resolving,
+   so the reagents show by name, unpriced, on a feed without `names`.
+2. **Failing that, by resolution.** The first `Use:` whose next line is not
+   blank and whose pieces resolve at least once is the trigger. The layout is
+   one client's; the resolution is not. If neither finds a trigger, the
+   source answers nil — a line that merely follows `Use:` is not a recipe
+   (`Requires Level 5` names nothing; a summon toy's `Use:` has no reagent
+   line).
+
+Then:
+
+3. Pieces of the reagent line: split on `", "`. A piece `name (n)` is name
+   and n; a piece without that suffix is a name with qty 1. Names are trimmed.
 4. Resolution through the resolver, in order. A piece that resolves to
    nothing is merged with the next piece (`", "` rejoined) and tried again,
    until it resolves or the pieces end — a name with a comma inside survives.
-   **At least one piece must resolve**, or that `Use:` is passed over too:
-   a line that merely follows `Use:` is not a recipe (`Requires Level 5`
-   names nothing). The first `Use:` whose line resolves is the recipe's; if
-   none does, the source answers nil.
+   What follows the label is the trigger text.
 5. The crafted item: the first non-blank line after the first blank line
    (line 3 of the dump in Appendix A — locale-independent); when that
    resolves to nothing, the trigger text's suffix after `Teaches you how to
@@ -2055,10 +2065,13 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   crafted item from line 3 and, failing that, from the trigger suffix; the
   potion dump of Appendix A, whose crafted item carries a `Use:` of its own
   above the recipe's: the reagents read after the second, `Requires Level 5`
-  passed over; a `Use:` whose next line names nothing passed over even when a
-  later one resolves; no `Use:` line; a `Use:` line with no reagent line (a
-  summon toy); a name with a comma inside merged with the next piece; a piece
-  resolving to nothing kept unpriced; nothing at all when no piece resolves.
+  passed over, and read by name with nothing resolving; the layout winning
+  over a crafted item's `Use:` whose next line happens to resolve; a recipe
+  without a reagent line; a `Use:` whose next line names nothing passed over
+  even when a later one resolves; no `Use:` line; a `Use:` line with no
+  reagent line (a summon toy); a name with a comma inside merged with the
+  next piece; a piece resolving to nothing kept unpriced; nothing at all
+  when no piece resolves.
 - `reagents_book_source`: a recipe line parsed (`id:qty`, `*makes`), names
   filled from the section or shown as ids, nothing for an item the section
   lacks, an entry whose output is not exported still answering.
@@ -2562,8 +2575,9 @@ live beyond the floor.
 
 ### Batch 11 — docs and in-game validation
 
-**Status: docs done; the in-game pass (§10, step 9) begun — two findings,
-both fixed; the rest is the owner's.**
+**Status: docs done; the in-game pass (§10, step 9) begun — the block seen
+on a recipe item; two findings fixed and the parser anchored on the layout
+the owner pointed out; the rest is the owner's.**
 
 1. README: the carrier sample, the configuration row and the authoring
    snippet (§6.9) landed with batch 9; the feed bullet of "What it does"
@@ -2621,6 +2635,13 @@ order and the first whose next line resolves is the recipe's (§7.12.4) —
 structural still, nothing keyed on the English trigger. The potion tooltip
 is the second fixture of Appendix A and of the parser's spec.
 
+**Then the block showed, and the owner asked** whether the reagent line is
+not always the line above a `Requires … (N)` line. It is, in every recipe
+tooltip seen (Appendix A). The trigger is now anchored on that layout first —
+`Use:`, reagent line, a line ending in `(N)` — so the reagents show by name
+on a feed without `names` before the client index warms, and resolution is
+the fallback for a layout that differs (§7.12.4).
+
 Still to see in game, after the tracker is redeployed and the markets
 resynced: the block on a feed with the sections (the book on the output, the
 parser on the recipe item), the unpriced case, and the client index filling on
@@ -2647,7 +2668,8 @@ most of it).
 | Tooltip font lacks special glyphs on Forever. | Signs are `+` / `-` text; the sparkline is textures. |
 | A tooltip idiom of our own, where the default UI's is different, fails with no error in game: the attached frame stayed down through a whole session (§11). | The lifecycle follows the default UI's comparison tooltips, LibExtraTip and TSM (§7.5.2), and the first hover in game is run before a tooltip change is called done. |
 | The recipe tooltip's text is one client's: another flavor, locale or server may lay its lines out differently, and retail's carries no reagent line at all. | The parser keys on structure (a `Use:` line followed by a line whose pieces resolve, the first line after the blank for the crafted item), answers nothing when none resolve; it has its own switch; the recipe-book source is exact and independent; another mechanism is one port implementation (§7.12). |
-| A crafted item carries a `Use:` line of its own above the recipe's (a potion's effect): the first `Use:` taken, the reagent line read as the requirement under it. | Every `Use:` line is tried in turn and the first whose next line resolves is the recipe's (§7.12.4); the potion of Appendix A is a fixture. |
+| A crafted item carries a `Use:` line of its own above the recipe's (a potion's effect): the first `Use:` taken, the reagent line read as the requirement under it. | The trigger is found by the layout first — `Use:`, reagent line, `Requires <profession> (<skill>)` — and by resolution only when no line reads as that requirement (§7.12.4); the potion of Appendix A is a fixture. |
+| The layout is one client's: a flavor or locale without the skill line, or a trigger two lines above a line ending in `(N)`. | Resolution is the fallback; a false anchor would show reagent names unpriced, which the Shift block makes visible at once; the parser has its own switch. |
 | `Σ qty × p05` reads like a cost but assumes every unit fills at the 5th percentile. | The sum is labelled `p05 cost`; the crafting cost stays the tracker's own `Crafting` line (decision 12). |
 | The `names` section grows every market by about 190 KB, loaded at every login. | One string per record, indexed once per market on first use; `[export].reagents = false` drops both sections. |
 | The in-game index can request thousands of items. | Throttled batches in the background, once per market per session, and only after the feed's names missed. |
@@ -2764,6 +2786,15 @@ Checked in game on 2026-11-29 on the Forever client (interface 16001):
   `Requires Alchemy (60)` (8). Two `Use:` lines: the first belongs to the
   output, and the parser that took it read `Requires Level 5` as the reagent
   line and answered nothing (§7.12.4, §11 batch 11).
+- The invariant the owner spotted, after the fix showed the block: the reagent
+  line is always the line **above** a requirement. Four recipe tooltips seen
+  in game on the Forever client — Runecloth Shoulders (14504), Sageblade
+  (22383), Swiftness Potion (2450) and Dark Iron Plate (132743, `Dark Iron
+  Bar (20), Heart of Fire (8)` over `Requires Blacksmithing (260)`) — all end
+  the recipe's part as `Use: Teaches you how to …`, the reagent line,
+  `Requires <profession> (<skill>)`. So the trigger is anchored on the layout
+  (a line ending in `(N)` two lines under a `Use:`), and resolution — which
+  needs names — is only the fallback (§7.12.4).
 - `C_Item.GetItemInfo(itemID)` is the item reader of both flavors: the
   generated API documentation of build 1.60.1.70790
   (`Blizzard_APIDocumentationGenerated/ItemDocumentation.lua`) lists
