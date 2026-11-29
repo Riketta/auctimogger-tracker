@@ -7,7 +7,10 @@ the v4 routes, feed v3 being gone — the addon's core, its tooltip, the
 `/amdb` command and the options panel, the tracker's addon bundle with
 the `addon-sync` command, the sniper reading the database through its
 `MarketDatabasePort`, and the sniper's own tooltip removed (§8). The
-in-game validation of §10 remains the owner's. This file is the single
+reagents subsystem (§7.12) — a recipe's reagents priced at the latest p05 —
+is implemented: the tracker's `names` and `recipes` feed sections (batch 9)
+and the addon island (batch 10); the docs and the in-game pass (batch 11)
+remain, as does the in-game validation of §10, the owner's. This file is the single
 source of truth for the AuctiMogger Database addon and for the tracker feed
 (v4) it consumes. When this file and the code disagree, the code wins — fix
 the doc in the same change.
@@ -72,6 +75,12 @@ Locked with the project owner; do not reopen without a new decision.
 | 7 | Target clients: **Forever (interface 16001) and retail**, both tooltip hook paths. | Owner runs Forever; retail stays compatible. |
 | 8 | Every optional line can be switched off; presets `basic` and `standard`. | "Keep the tooltip clear if the user wants just basic auction info." |
 | 9 | **Feed v3 is removed now**, with no compatibility period. | No real users exist. |
+| 10 | **Reagents are an isolated subsystem** — `Core/reagents/`, one adapter, one composition line — behind ports the core defines (§7.12); it can be switched off, deleted, or have its sources swapped without touching the tooltip. | The owner asked for exactly that; the recipe-tooltip parser is a heuristic tied to one client's text. |
+| 11 | Two additive carrier sections, `names` and `recipes` (§5.12, §5.13); the contract version stays 4. | A current addon loads the file unchanged (the guard line) and ignores the sections. |
+| 12 | Per reagent the **latest p05 only** — `live.p05`, else `d1.p05`, else `d7.p05` — and the sum is labelled `p05 cost`: a sniping floor, never a crafting cost. | p05 is a percentile over listings, not depth; the crafting cost stays the tracker's own (`craft.cost`). |
+| 13 | Names resolve from the feed's `names` section first; an in-game `GetItemInfo` index over the market's ids is the fallback. | Deterministic where the catalog knows the item; the client's own cache covers the rest. |
+| 14 | Full reagent block on Shift, one summary line in the standard level; line key `reagents`; the tooltip parser has its own switch, `reagentsTooltip`. | The owner's choice: the standard panel stays short, and the heuristic can be switched off alone. |
+| 15 | No addon command for a profession-window scan; the recipe book is written by hand, helped by a `/run` snippet (README). | A scan is a one-time authoring aid, not a feature. |
 
 ## 3. Vocabulary
 
@@ -88,6 +97,12 @@ Locked with the project owner; do not reopen without a new decision.
 - **Reference value** — what an item is worth: the 14-day sold median when
   enough priced units sold, else the 7-day listing value.
 - **bp** — basis points: a fraction stored as an integer, `round(x × 10000)`.
+- **Reagent source** — a port implementation that answers the reagents of an
+  item: the recipe book shipped in the feed, or the recipe tooltip's text.
+- **Name resolver** — a port implementation that turns an item's display name
+  into an item id: the feed's `names` section, or the client's item cache.
+- **Contributor** — the object the tooltip adapter asks for rows it appends
+  to its own; the reagents subsystem is the only one.
 
 ## 4. System overview
 
@@ -110,6 +125,9 @@ tracker (Rust)                                        game client
   `auctimogger-tracker addon-sync` (§6.7). A `/reload` loads it.
 - The addon decodes one record per lookup. Nothing is persisted in
   SavedVariables except settings.
+- The reagents subsystem (§7.12) reads two additive carrier sections — `names`
+  and `recipes` — and the recipe tooltip's own text, and contributes rows to
+  the tooltip through one seam; nothing else in the addon knows it exists.
 
 ## 5. Data contract (feed v4)
 
@@ -147,15 +165,26 @@ local m = A.BeginMarket({
 m.items[194784] = "0Az9Qm..."
 m.commodities[191460] = "1Bz..."
 m.pets[2546] = "7Q..."
+m.names = m.names or {}            -- guard: an addon built before the section ignores it
+m.names[25] = "Vanish"
+m.names[2589] = "Linen Cloth"
+m.recipes = m.recipes or {}
+m.recipes[14048] = "14047:5"    -- crafted item: reagent:qty, ...; *makes when it is not 1
 A.EndMarket()
 ```
 
 Rules:
 
 - The file is pure ASCII. Record strings use only the alphabet of §5.4, so
-  no escaping is ever needed.
+  no escaping is ever needed. Names use the header strings' escaper.
 - One record per line, in fixed order: `items` (ascending id), then
   `commodities` (ascending id), then `pets` (ascending species id).
+- After the records, two optional sections (§5.12, §5.13): `names`, then
+  `recipes`, each opened by its guard line (`m.names = m.names or {}`) so the
+  carrier still loads in an addon built before the section existed, one
+  entry per line in ascending key order. A section without entries renders
+  nothing at all — not even its guard line — so a market without reagents
+  data produces the carrier of before the sections, byte for byte.
 - `...` is the client's standard addon argument pair; the addon's namespace
   table is the second value. Specs load a carrier with
   `loadfile(path)("AuctiMoggerDatabase", namespace)`.
@@ -380,6 +409,7 @@ Applied by the addon when a carrier registers:
 | `generatedAt` older than 24 hours | Market **kept and flagged stale**: tooltips render with a red age badge; `GetSpans` answers `nil`, so a caller that values on spans gets no stale evidence. (The sniper reads `GetMarketInfo` and applies its own ceiling, §8.) |
 | Same `target` already registered from another slot | The later slot replaces the earlier one, keeps its own (later) slot number and moves to the end of the slot order; reported as a warning. |
 | A record fails to decode | That record is dropped and counted; the market stays. Reported once per market at login. |
+| A `names` entry whose key is not a positive integer or whose value is not a non-empty string free of control characters; a `recipes` entry whose key is not a positive integer or whose text is not `id:qty` pairs (positive ids, qty ≥ 1, no empty pair) with an optional `*makes` (≥ 1), or a reagent listed twice | That entry is dropped; the market stays and the rest of both sections load. Counted apart from the records (`market.droppedSections`) and reported once per market at login: `N name(s), M recipe(s) dropped (malformed sections)`. |
 | Slot file is a placeholder or fails to compile | Nothing registers; a slot that fails to compile shows the client's own load error. |
 | Slot file is a version 3 carrier (a plain `AuctiMoggerTrackerFeed` table, left by an older tracker) | Nothing registers, and nothing is recorded while it loads: it calls no loader. `bootstrap.lua` reports it once at its own load, in bad — update the tracker and download the market again (§7.4, §7.11). |
 
@@ -423,7 +453,11 @@ old" is more useful than an empty one, and the age is always visible.
 ```
 
 Pets use `"kind": "pet", "speciesID": 2546` instead of `itemID`. Absent groups
-are `null`; absent scalars are omitted.
+are `null`; absent scalars are omitted. The two sections of §5.12 and §5.13
+follow `pets` as top-level keys: `"names": { "25": "Vanish" }` (keys
+ascending, decimal strings) and `"recipes": [ { "itemID": 14048, "makes": 1,
+"reagents": [ { "itemID": 14047, "qty": 5 } ] } ]` (ascending `itemID`);
+`{}` and `[]` when there are none.
 
 The twin is rendered from the decoded records, so it shows exactly what a
 decoder reads: a rate the ranking computes as `34 / 94` appears as `0.3617`. A
@@ -461,6 +495,12 @@ The nine records:
 | `pets[293]` | A pooled species: one span, no ledger field. |
 | `pets[2546]` | A single-variant species with full groups; its listing carries no `p05`, a snapshot summary from before the column. |
 
+The snapshot also carries the two sections, so both renderers pin them:
+`names` for four records (one name with a double quote and a non-ASCII
+character, escaped as header strings are), and two recipes — the losing craft
+`commodities[191460]` with two reagents and `makes` 1, and one with `makes` 5.
+The oracle lists both; the Lua spec compares them.
+
 - A Rust test re-renders all three and asserts they are byte-identical to the
   committed files. `AMTRACKER_UPDATE_GOLDEN=1 cargo test -p amtracker-infra
   --test database_golden` rewrites them.
@@ -474,6 +514,40 @@ The nine records:
 - A Lua spec loads `database_v4.lua`, decodes each record and asserts
   field-for-field equality with `database_v4_decoded.lua`.
 - Any change to the layout therefore fails one side unless both move together.
+
+### 5.12 Names section
+
+`m.names[itemID] = "Linen Cloth"` — the display name of every exported record
+the tracker's catalog knows, in the catalog's locale, for the target's flavor.
+It exists so the addon can turn a *name* into an *id* (§7.12): the recipe
+tooltip carries reagent names and nothing else.
+
+- Key: an item id exported in `items` or `commodities` (pets have no entry).
+  Ascending; a key twice is a renderer refusal.
+- Value: the catalog name, escaped into pure ASCII by the renderer's
+  `lua_string_literal`: `"` and `\` escaped, every byte above 127 as a `\ddd`
+  decimal escape. The addon compares names case-insensitively; two ids with
+  one name are legal (it resolves to the lowest id).
+- Source: one batched catalog read per export
+  (`ItemCatalogRepository::names_for`), never a lookup per record. A record
+  whose name the catalog does not hold has no line; the in-game fallback of
+  §7.12.6 covers it.
+- Size: about 25 bytes a name, so about 190 KB for a 7,600-record market.
+
+### 5.13 Recipes section
+
+`m.recipes[craftedItemID] = "14047:5,14050:3"` — the tracker's manual recipe
+book (`[crafts].recipes`), one line per crafted item, for the addon's
+crafted-item tooltip (§7.12): the exact reagents, where no tooltip text exists.
+
+- Key: the crafted item's id. Ascending. Several recipes may craft one item,
+  but a key twice would silently overwrite in Lua, so the renderer keeps the
+  first recipe of an output — the row `crafts.crafts(target).ranked` ranks
+  first, the very recipe whose quote the record carries (§6.3 step 6).
+- Value: `reagent:qty` pairs joined by `,` in book order, then `*makes` when
+  `makes` is not 1. A reagent the book crafts itself stays a plain reagent:
+  the tooltip prices it at the latest p05 like any other.
+- Size: 30–60 bytes a recipe; the book is hand-written, so a few KB at most.
 
 ## 6. Tracker implementation
 
@@ -491,6 +565,8 @@ pub struct DatabaseSnapshot {
     pub auctions_at: Option<i64>,
     pub commodities_at: Option<i64>,
     pub entries: Vec<DatabaseEntry>,          // sorted by item, then category
+    pub names: Vec<NameEntry>,                 // sorted by item; §5.12 (batch 9)
+    pub recipes: Vec<Recipe>,                  // sorted by item, one per output; §5.13 (batch 9)
 }
 // `DatabaseSnapshot::FEED_VERSION` is the contract version, 4.
 pub struct MarketMeta {
@@ -554,12 +630,17 @@ pub struct DealMark {
     pub score_bp: u32,
     pub discount_bp: u32,
 }
+pub struct NameEntry {
+    pub item: ItemRef,
+    pub name: String,                          // the catalog's display name
+}
 ```
 
 Batch 2 removed `FeedEntry` and `FeedSnapshot`. Kept under their names because
 they are generic transport ports: `FeedFormat`, `FeedRenderer`, `FeedPublisher`,
 `PublishedFeed`; `FeedRenderer::render` takes a `DatabaseSnapshot`. `CraftQuote`
-and `DealMark` are `Copy`.
+and `DealMark` are `Copy`. `Recipe` in the snapshot is the book's own type
+(item, makes, reagents), reused as it is.
 
 ### 6.2 Codec modules
 
@@ -584,13 +665,18 @@ and `DealMark` are `Copy`.
   duplicate key would silently overwrite another record).
 - Header strings come from configuration, so they are escaped into pure ASCII
   (`lua_string_literal`): no value can end its line, or the file, early.
+- The two sections render after the records (§5.2): their guard lines, then
+  one line per entry in key order, names through the same escaper. The
+  renderers refuse a non-ascending key and a key twice in either section, as
+  they do for the record tables; the twin writes the two top-level keys of
+  §5.10.
 
 ### 6.3 Export service
 
 `crates/core/src/services/database_export.rs` replaces `feed_export.rs`:
 `DatabaseExportService { history, snapshots, metrics, opportunities, crafts,
-clock, tracker_version }` with
-`build(&TargetConfig, &ExportOptions { spans }) -> Result<DatabaseSnapshot, _>`.
+catalog, clock, tracker_version }` with
+`build(&TargetConfig, &ExportOptions { spans, reagents }) -> Result<DatabaseSnapshot, _>`.
 The target configuration supplies the market header (`MarketMeta`: region,
 ruleset, house or connected realm, flavor); the composition root passes the
 tracker version it writes into every header.
@@ -641,16 +727,24 @@ Algorithm:
    over the very view the facts came from, so both describe one scan — the
    index in that order is the rank.
 8. Attach groups per the rules of §5.6, sort, return.
+9. Sections (batch 9, §5.12 and §5.13): `names` from one batched catalog read
+   over the exported item ids — `ItemCatalogRepository::names_for(flavor,
+   ids)`, a port method added for this, because `by_id` opens a transaction
+   per call — in the catalog's locale; `recipes` from `crafts.recipes()`, the
+   first recipe per output in the ranked order of step 6. `ExportOptions.reagents`
+   (configuration `[export].reagents`, default `true`) empties both.
 
 Cost: span blocks and scan facts are cached; the only new store reads are the
-two floor queries per publish. Measured on a 7,570-record market: about 11 s
+two floor queries per publish, and one catalog read when the sections are on.
+Measured on a 7,570-record market: about 11 s
 for the first export of a market (every span block computed), about 2 s
 afterwards.
 
 Tests: the attachment rules over hand-built facts (`database_export.rs`);
 store-level integration tests of every group, pet pooling, dual categories,
 crafts and the lossless render (`crates/infra/tests/database_export.rs`); the
-scheduler's ordering and the routes (`crates/server/tests/web.rs`).
+scheduler's ordering and the routes (`crates/server/tests/web.rs`); the two
+sections — batched names, the first recipe per output, the switch (§10).
 
 ### 6.4 Freshness and scheduler ordering
 
@@ -707,7 +801,7 @@ slot placeholders included — so the served addon always matches the served
 feed format.
 
 - `GET /api/addon/manifest` —
-  `{ "addon": "AuctiMoggerDatabase", "version": "0.1.2", "feedVersion": 4,
+  `{ "addon": "AuctiMoggerDatabase", "version": "0.1.3", "feedVersion": 4,
   "files": [ { "path", "sha256", "size" } ] }`. `version` is the addon's
   own version, read from its TOC (`## Version:`) and pinned by a test to the
   addon's `A.VERSION`; `feedVersion` is `DatabaseSnapshot::FEED_VERSION`. The
@@ -786,6 +880,11 @@ addon folder.
 - `crates/server/src/web/openapi.rs`.
 - The README's CLI table row for `addon-sync` and its API table rows for the
   two addon routes landed with batch 6, with the routes.
+- `README.md` for the reagents sections (batch 9): the feed contract's carrier
+  sample gains the two sections, the configuration table `[export].reagents`,
+  and the crafting section the authoring snippet — a `/run` that prints a
+  recipe's output, `makes` and reagent slots from the open profession window
+  (`C_TradeSkillUI.GetRecipeSchematic`) to copy into `recipes.toml` by hand.
 
 ## 7. Addon implementation
 
@@ -808,8 +907,11 @@ addon/
     Core/                       pure Lua: pack, record, market, settings,
                                 format, resolve, tooltip_lines, anchor,
                                 panel_rows
-    Adapters/                   compat, market_files, extra_tip, tooltip,
-                                options, public_api
+    Core/reagents/              the isolated reagents subsystem (§7.12, batch 10):
+                                service, tooltip_source, book_source,
+                                feed_names, rows
+    Adapters/                   compat, reagents_game, market_files, extra_tip,
+                                tooltip, options, public_api
     Market1.lua … Market6.lua   slots (tracked placeholders)
 ```
 
@@ -818,7 +920,7 @@ addon/
 ## Title: AuctiMogger Database
 ## Notes: Auction house market database with detailed item tooltips.|n|cffff7d0a/amdb|r for options.
 ## Author: Riketta
-## Version: 0.1.2
+## Version: 0.1.3
 ## Category: Auctions
 ## SavedVariables: AuctiMoggerDatabaseSettings
 ## SavedVariablesPerCharacter: AuctiMoggerDatabaseCharacter
@@ -834,6 +936,13 @@ Core/tooltip_lines.lua
 Core/anchor.lua
 Core/panel_rows.lua
 
+# Reagents subsystem (isolated - SPEC 7.12; remove this block and Adapters/reagents_game.lua to drop it)
+Core/reagents/rows.lua
+Core/reagents/feed_names.lua
+Core/reagents/book_source.lua
+Core/reagents/tooltip_source.lua
+Core/reagents/service.lua
+
 # Market registration (must load before the slots)
 Adapters/market_files.lua
 
@@ -847,6 +956,7 @@ Market6.lua
 
 # Adapters
 Adapters/compat.lua
+Adapters/reagents_game.lua
 Adapters/extra_tip.lua
 Adapters/tooltip.lua
 Adapters/options.lua
@@ -862,7 +972,8 @@ A slot placeholder is one line:
 The block above is the complete TOC. A line is added by the batch that creates
 its file, because `scripts/check_toc.lua` requires every listed file to exist:
 batch 3 shipped it without the five tooltip and options lines, which batch 4
-added with their files.
+added with their files, and without the reagents block and adapter line,
+which batch 10 adds with theirs.
 
 `addon/.styluaignore` exempts `AuctiMoggerDatabase/Market*.lua` from the
 formatter: a carrier's record lines are longer than 120 columns by design, and
@@ -919,9 +1030,10 @@ Carried over from the sniper's house style:
 | `Core/settings.lua` | `Settings.defaults()`, `coerce(saved)`, `coerceCharacter(saved)`, the per-line and switch setters, `setCoins(settings, on)`, `applyPreset(settings, name)`. |
 | `Core/format.lua` | `Format.money`, `moneySigned`, `percent`, `percentBp`, `signedPercentBp`, `count`, `rate`, `age`, `days`, `supplyDays`; `COLORS` (the §7.5.4 table as escape strings), `PREFIX`, `colorize(name, text)`; the tiers `ageTier(seconds)` (muted, warn, hot, stale at 2 h, 12 h, 24 h), `rateTier(fraction)` (good at 0.5 and up, warn at 0.2 and up, else bad) and `trendTier(bp)`; `ageColor(seconds)` is the house color of an age's tier, with `stale` in `bad` — the one table the login line, the tooltip header and `/amdb status` read. `setCoinIcons(renderer)` installs a coin renderer (`fun(copper) -> string`, handed the whole non-negative amount) that `money` and `moneySigned` go through while it is set, or clears it with nil; the core never reaches for the client's `GetMoneyString` itself, and a renderer that raises or answers anything but a string is passed over for that call. |
 | `Core/resolve.lua` | `Resolve.item(value)`, `Resolve.species(value)` and `Resolve.resolve(value) -> kind, id` from a number, a hyperlink or an `item:` / `battlepet:` string. |
-| `Core/tooltip_lines.lua` | `TooltipLines.build(record, context) -> AmdbTipRow[]`, the pure row builder of §7.6. A row is `left`, `right` (nil: a single line) and, for a sparkline, `bars`. The context carries the ages, the other markets' records, the collapse and Shift flags and the settings; the builder reads no clock. |
+| `Core/tooltip_lines.lua` | `TooltipLines.build(record, context) -> AmdbTipRow[]`, the pure row builder of §7.6. A row is `left`, `right` (nil: a single line) and, for a sparkline, `bars`. The context carries the ages, the other markets' records, the collapse and Shift flags, the settings and `extraRows` — rows a contributor built (§7.12), placed after the `Crafting` line at the standard level and before the detail footer, and never for a collapsed owner; the builder reads no clock. |
 | `Core/anchor.lua` | `Anchor.side(ownerLeft, ownerRight, frameWidth, screenRight) -> "right" | "left"`, the pure side decision of §7.5.3; anything that is not four finite numbers answers the default side. `Anchor.point(side)` is the `SetPoint` arguments; `GAP` 8, `TOP_OFFSET` 10. |
 | `Core/panel_rows.lua` | `PanelRows.build(context) -> AmdbPanelRow[]`, the row model of the options panel (§7.8): the master switch, a button per preset, one checkbox per optional line, then Shift detail and the coin icons under a title, the primary-market picker under another, and the status line, each with its label and its hover help. `PanelRows.height(rows)` is the height the frame needs. Pure: the settings, the markets and the status line arrive in the context. |
+| `Core/reagents/*` | The reagents subsystem of §7.12, loaded as one block: `service` (the ports, the set shape, `Reagents.new(deps)` and the resolver chain), `feed_names` and `book_source` (the pure source and resolver over §5.12 and §5.13), `tooltip_source` (the recipe-tooltip parser) and `rows`. Nothing outside §7.12 imports it.
 
 #### 7.3.1 `AmdbRecord`
 
@@ -1124,7 +1236,9 @@ SavedVariables lifecycle.
 
 1. Post-call → resolve identity → `Store:record()`. No record: hide the frame.
    The master switch off, an identity that cannot be read: the frame is
-   hidden all the same.
+   hidden all the same. When a contributor is wired (§7.12), the hook also
+   hands it the payload's lines once and keeps what it answers, because the
+   Shift rebuild of step 6 runs without a payload.
 2. Build rows with `Core/tooltip_lines.lua` and show the frame at once,
    inside the hook. The owner's own shown state is not consulted: the client
    calls the post-calls before its own `Show` of the owner
@@ -1141,7 +1255,8 @@ SavedVariables lifecycle.
 5. Place again on the owner's `OnShow` and `OnSizeChanged`: the hook ran
    before the owner was laid out (§7.5.3).
 6. `MODIFIER_STATE_CHANGED` for Shift rebuilds a shown frame at the new detail
-   level, at once. The owner's `Show` is never called, though LibExtraTip and
+   level, at once. The contributor's kept answer is rendered again at that
+   level; its lines are not re-read. The owner's `Show` is never called, though LibExtraTip and
    TSM call it for the final layout: the client's own code
    (`GameTooltipDataMixin:SetWorldCursor`) warns that a tooltip shown by addon
    code taints what it reads back from it.
@@ -1231,6 +1346,7 @@ spec pins each line for line.
 | Crafting | `craft` on, `craft` present | `money(cost) → ±money(profit)` + dim `(exp. ±money(expectedProfit))`; losses in bad. |
 | Deal | `deal` on, `deal` present | good `#rank · N% under value · score x.xx`. |
 | Other markets | `markets` on | One line per other loaded market that has the item in the same pool: its target id as a muted label; `money(reference)` and, against the primary's reference, a signed percent. |
+| Reagents | `reagents` on, a contributor answered (§7.12) | `money(Σ qty × p05)` over the priced reagents + dim `(p05 cost · N reagents · output money(reference))`; `N of M reagents` when some reagent has no price; the `output` part only when the crafted item's reference is known. It sits after `Crafting`. |
 
 Shift-held detail replaces the optional lines with:
 
@@ -1260,6 +1376,11 @@ lookup), the category and the carrier's version. A collapsed owner tooltip
 (`IsTooltipCollapsed()`) always renders the three basics only, whatever is
 held or switched on.
 
+The contributor's rows (§7.12) follow the span rows and precede the footer:
+the `Reagents (p05)` total, one `  name  ×qty   p05` line per reagent (dim `—`
+unpriced; `×qty` left out for one), and `Crafts  name  money(reference)` for
+a recipe item whose output resolved. A collapsed owner renders none of them.
+
 ### 7.7 Settings and slash command
 
 Saved in `AuctiMoggerDatabaseSettings` (account):
@@ -1267,9 +1388,10 @@ Saved in `AuctiMoggerDatabaseSettings` (account):
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Master switch. |
-| `lines` | absent | Optional line overrides; absent key = on. Keys: `p05`, `sold`, `lastSale`, `listed`, `low`, `sparkline`, `craft`, `deal`, `markets`. |
+| `lines` | absent | Optional line overrides; absent key = on. Keys: `p05`, `sold`, `lastSale`, `listed`, `low`, `sparkline`, `craft`, `reagents`, `deal`, `markets`. |
 | `shiftDetail` | `true` | Shift shows the detail level. |
 | `coins` | `false` | Prices as the client's own coin icons (`GetMoneyString`) instead of text, in tooltips and in chat. Needs the API (§7.4); on a client without it the setting stays off and `/amdb coins on` says why. |
+| `reagentsTooltip` | `true` | The recipe-tooltip parser source of §7.12. Off, the recipe-book source answers alone; the `reagents` line itself stays where it is. |
 
 `AuctiMoggerDatabaseCharacter` (per character): `primaryMarket` (string, the
 chosen target id).
@@ -1296,6 +1418,9 @@ options panel shares (§7.8), so the two cannot disagree.
 | `<line> on` / `<line> off` | Toggle one optional line. |
 | `shift on` / `shift off` | Shift detail. |
 | `coins on` / `coins off` | Prices as coin icons instead of text (§7.4, `applyCoins`). |
+| `reagents` | The reagents subsystem's state (§7.12): the line, the parser switch, the primary market's `names` and `recipes` counts, the game index's size. |
+| `reagents on` / `reagents off` | The `reagents` line — the line key's own form. |
+| `reagents tooltip on` / `reagents tooltip off` | The recipe-tooltip parser alone (§7.12). |
 | `decode <item>` | Debug: print every decoded field for the item. |
 | `help` | The list above. |
 
@@ -1345,6 +1470,7 @@ adapter builds one region per row:
 | One checkbox per optional line | In the settings module's order and state; the label and the hover help of each are in the row model. |
 | Hold Shift for detail | A checkbox: off unless literally on. |
 | Coin icons for prices | A checkbox: off unless literally on. A click that asks for them on a client without `GetMoneyString` changes nothing, and the box comes back off. |
+| Parse recipe tooltips | A checkbox for `reagentsTooltip` (§7.12): on unless literally off. |
 | Market | A title, in the brand color. |
 | Primary market | A picker button naming the primary market; see below. |
 | The status line | The login line of §7.11, as the clock has it, wrapped within 560 pixels; unwrapped on a client that cannot wrap. |
@@ -1398,7 +1524,7 @@ The addon's namespace table, published as the global `AuctiMoggerDatabase`:
 
 | Function | Result |
 |---|---|
-| `VERSION`, `FEED_VERSION` | `"0.1.2"`, `4` |
+| `VERSION`, `FEED_VERSION` | `"0.1.3"`, `4` |
 | `GetMarketInfo(item, opts)` | An `AmdbMarketInfo` table, or `nil`. `opts.category` and `opts.market` are optional. |
 | `GetSpans(item, category)` | The v3-shaped span table `{ d1 = {…}, … }`, or `nil` when unknown or stale. |
 | `GetMarkets()` | Array of `{ target, slot, records, generatedAt, ageSeconds, stale }`. |
@@ -1443,6 +1569,241 @@ A version 3 feed left in a market slot is among those reports, in bad: `a
 version 3 tracker feed is in a market slot and was not read — update the
 tracker and download the market again (that slot file opens with
 AuctiMoggerTrackerFeed)`. Said once, at load; no slot can be named.
+
+### 7.12 Reagents subsystem
+
+**Status: implemented (batch 10); not yet seen in game.** What a recipe costs in
+reagents, at the latest p05, next to the tooltip's own numbers — on a recipe
+item (`Pattern: …`, anywhere the game shows one) from the tooltip's text, and
+on a crafted item from the recipe book. It is a hexagonal island: the core
+defines the ports, the adapters implement them, the composition root wires
+them, and the tooltip adapter learns one generic seam. Switching it off is a
+line key; deleting it is one folder, one file and one composition line;
+swapping the mechanism is one new port implementation.
+
+#### 7.12.1 Layout
+
+```
+Core/reagents/                      load order, as the TOC lists them
+  rows.lua           Rows.build(set, context) -> AmdbTipRow[]
+  feed_names.lua     FeedNames.new() - the AmdbNameResolver over section 5.12
+  book_source.lua    BookSource.new() - the source over section 5.13
+  tooltip_source.lua TooltipSource.new({ resolver, useLabel }) - the source
+                     over the recipe tooltip's text
+  service.lua        the ports (AmdbReagentSource, AmdbNameResolver,
+                     AmdbReagentPrices, AmdbReagentContributor), the set shape,
+                     Reagents.new(deps) and Reagents.chain(resolvers); binds
+                     rows.lua at load, so it loads last
+Adapters/reagents_game.lua
+                     ReagentsGame.newIndex({ store }) - the resolver over the
+                     client's item cache; ReagentsGame.useLabel() - the
+                     client's "Use:" string
+spec/reagents_rows_spec.lua, reagents_feed_names_spec.lua,
+    reagents_book_source_spec.lua, reagents_tooltip_source_spec.lua,
+    reagents_service_spec.lua, reagents_game_spec.lua,
+    tooltip_reagents_spec.lua (the adapter's side of the seam)
+```
+
+Each file registers as `A.Core.Reagents.<Name>` (the adapter as
+`A.ReagentsGame`) and returns its table. `Core/reagents/` is held to the
+empty game-global allowlist like every Core file. Nothing outside the folder
+imports it; the only references by name are the TOC block, the embedded addon
+table, and the wiring in the composition root (§7.12.9).
+
+#### 7.12.2 Ports
+
+| Port | Contract | Implementations |
+|---|---|---|
+| `AmdbReagentSource` | `name: string`; `lookup(query: AmdbReagentQuery, market: AmdbMarket): AmdbRecipe\|nil` — the reagents of an item, or nothing. A source never raises for bad data: it answers nil. | `BookSource` (exact, the feed's `recipes`), `TooltipSource` (the text, resolved through an `AmdbNameResolver`) |
+| `AmdbNameResolver` | `resolve(name: string, market: AmdbMarket): integer\|nil` — case-insensitive; the lowest id when several share a name. | `FeedNames` (§5.12, pure), the game index (adapter, `C_Item.GetItemInfo`) |
+| `AmdbReagentPrices` | `latest(itemID: integer, market: AmdbMarket): integer\|nil` — the latest p05: `live.p05`, else `spans.d1.p05`, else `spans.d7.p05`. | a closure the composition root builds over the store (`Store:record`) |
+| `AmdbReagentContributor` | what the tooltip adapter sees (§7.5.2): `resolve(itemID, lines, market) -> AmdbReagentSet\|nil` and `rows(set, context) -> AmdbTipRow[]\|nil`. | the service |
+
+Shapes:
+
+```lua
+---@class AmdbReagentQuery
+---@field itemID integer|nil      nil for a battle pet: every source answers nil
+---@field lines string[]|nil      the owner tooltip's left column, blank lines included; nil when unknown
+
+---@class AmdbReagent
+---@field name string             as spelled
+---@field qty integer             units per make, at least 1
+---@field item integer|nil        the resolved id; nil: unpriced
+
+---@class AmdbRecipe
+---@field origin string           the source's name: "book" or "tooltip"
+---@field crafted integer|nil     the output's item id
+---@field craftedName string|nil  its display name as the tooltip spelled it
+---@field makes integer           units one make yields; 1 when unknown
+---@field reagents AmdbReagent[]  in the source's order
+
+---@class AmdbReagentSet
+---@field recipe AmdbRecipe
+---@field prices table<integer, integer>  item id -> latest p05, the priced reagents only
+---@field outputReference integer|nil     the crafted item's reference value, when known
+```
+
+#### 7.12.3 The service
+
+`Reagents.new({ sources = { { source = S, enabled = function() end }, ... },
+prices = P, recordOf = function(itemID) end })` returns the contributor.
+`resolve(itemID, lines, market)`:
+
+1. `itemID == nil` → nil. A battle pet has no reagents.
+2. Each enabled source in order, each under pcall: the first non-nil
+   `AmdbRecipe` wins. The order is the composition root's: `BookSource`
+   first (exact), `TooltipSource` second (heuristic). A source that raises is
+   skipped for that call and reported once per session in bad, and asked
+   again next time — a heuristic that fails on one tooltip must not go silent
+   for the session.
+3. Prices: `prices.latest(reagent.item, market)` per resolved reagent into
+   `set.prices`; `recordOf(recipe.crafted)` → `set.outputReference =
+   record:reference()`.
+4. The set is returned. It carries everything the rows need, so the Shift
+   rebuild never asks again (§7.5.2 step 6).
+
+`rows(set, context)`: nil when `context.settings.lines.reagents` is off, else
+`Rows.build(set, context)`. `resolve` reads no setting: the line toggle is
+applied at render, so a toggle needs no new hook; the parser's own switch is
+read by its `enabled` closure.
+
+`Reagents.chain(resolvers)` — one `AmdbNameResolver` that asks its members in
+order and answers the first id; it builds nothing until asked.
+
+Cost: without a `Use:` line and without a book entry, `resolve` is one string
+scan of at most about fifteen short lines and one table lookup. The resolver
+chain and the prices run for recipe items and book outputs only.
+
+#### 7.12.4 `TooltipSource` — the parser
+
+Pure. Input: `query.lines` (nil → nil). `useLabel` is the client's `Use:`
+string as the adapter read it (`USE_COLON` where the client has the global,
+else the literal `Use:`).
+
+1. The `Use:` line: the first line that starts with the label after trimming;
+   none → nil. What follows the label is the trigger text.
+2. The reagent line is the next line; blank or absent → nil (a summon toy's
+   `Use:` has no reagents).
+3. Pieces: split on `", "`. A piece `name (n)` is name and n; a piece without
+   that suffix is a name with qty 1. Names are trimmed.
+4. Resolution through the resolver, in order. A piece that resolves to
+   nothing is merged with the next piece (`", "` rejoined) and tried again,
+   until it resolves or the pieces end — a name with a comma inside survives.
+   **At least one piece must resolve**, or the source answers nil: a line
+   that merely follows `Use:` is not a recipe.
+5. The crafted item: the first non-blank line after the first blank line
+   (line 3 of the dump in Appendix A — locale-independent); when that
+   resolves to nothing, the trigger text's suffix after `Teaches you how to
+   <verb> ` (English clients), trailing period dropped. `makes` is 1: the
+   text does not say.
+6. `origin = "tooltip"`.
+
+Unresolved pieces stay in the recipe with `item = nil` and render unpriced.
+
+#### 7.12.5 `BookSource`
+
+`lookup`: `market.recipes[itemID]` — parsed at commit into `{ makes,
+reagents = { { item, qty } ... } }` (§5.13) — becomes a recipe whose reagents
+carry ids, not names: `item` is set, and `name` is `market.names[itemID]`
+when the section has it, else the id as text. `crafted = itemID`, `origin =
+"book"`. A book entry for an item that is not exported still answers: the
+line is keyed by the crafted item, whatever the market lists.
+
+#### 7.12.6 `FeedNames` and the game index
+
+`FeedNames.new()` keeps one index per market, built on first use from
+`market.names`: lower-cased name → lowest id. A market without the section
+resolves nothing.
+
+The game index (`Adapters/reagents_game.lua`) is the fallback resolver: the
+composition root chains `FeedNames` first, the game index second
+(`Reagents.chain`). On its first miss for a market the adapter starts a
+warm-up for that market's ids (`items` and `commodities`, minus the ids the
+feed already named): every 250 ms, 40 ids through `C_Item.GetItemInfoByID` —
+a call on an uncached item requests it — and `GET_ITEM_INFO_RECEIVED` adds
+each arriving name. One warm-up per market per session; a client without
+`C_Item` gets an index that resolves nothing and starts nothing.
+
+#### 7.12.7 Rows
+
+Standard level, after the `Crafting` line:
+
+```
+ Reagents                   12g 34s  (p05 cost · 4 reagents · output 2g 50s)
+```
+
+`money(Σ qty × p05)` over the priced reagents; the dim part reads `N of M
+reagents` when some are unpriced; `output money(reference)` only when the
+crafted item's reference is known.
+
+Shift detail, after the span rows and before the footer:
+
+```
+ Reagents (p05)             12g 34s
+   Bolt of Runecloth  ×7     7g
+   Ironweb Spider Silk ×2   3g 20s
+   Rugged Leather  ×4        2g 14s
+   Rune Thread               —
+ Crafts                     Runecloth Shoulders  2g 50s
+```
+
+The recipe of Appendix A, prices illustrative. One line per reagent, two
+spaces in, `name  ×qty` (`×qty` left out for one), right the latest p05 or
+dim `—`. `Crafts` only for a recipe item whose output resolved. `makes`
+scales nothing in the text: the cost is per make, as the `Crafting` line's
+is. A collapsed owner renders neither level.
+
+#### 7.12.8 Settings and command
+
+`lines.reagents` — a line key after `craft`; `basic` turns it off, `standard`
+on — and `reagentsTooltip` (default `true`), the parser's own switch, because
+it is the heuristic. `/amdb reagents` prints the state: the line, the parser,
+the primary market's `names` and `recipes` counts and the game index's size;
+`/amdb reagents on|off` and `/amdb reagents tooltip on|off` set the two. The
+panel lists the line among the others and a `Parse recipe tooltips` box.
+
+#### 7.12.9 Composition, removal, swap
+
+`bootstrap.lua`, inside `buildAdapters`, before the tooltip is built:
+
+```lua
+local R = A.Core.Reagents
+local gameIndex = A.ReagentsGame.newIndex({ store = A.store })
+local chain = R.Service.chain({ R.FeedNames.new(), gameIndex })
+local reagents = R.Service.new({
+    sources = {
+        { source = R.BookSource.new(), enabled = function() return true end },
+        { source = R.TooltipSource.new({ resolver = chain, useLabel = A.ReagentsGame.useLabel() }),
+          enabled = function() return A.settings.reagentsTooltip end },
+    },
+    prices = function(itemID, market) return latestP05(A.store, itemID, market) end,
+    recordOf = function(itemID) return A.store:record(itemID) end,
+})
+Tooltip.new({ ..., contributor = reagents })
+```
+
+`latestP05` is a small function of `bootstrap.lua`: the store's record of the
+item, then `live.p05`, `d1.p05`, `d7.p05`, first found. A subsystem that
+cannot be built is reported in bad and the tooltip is built without a
+contributor — the house rule for every adapter.
+
+**To switch it off:** `/amdb reagents off` (the line) or `/amdb reagents
+tooltip off` (the parser alone).
+
+**To remove it:** delete `Core/reagents/`, `Adapters/reagents_game.lua`, their
+specs and the two TOC blocks; drop the `contributor` argument and the wiring
+in `bootstrap.lua`; drop the names from the compat lists and the
+`reagents` / `reagentsTooltip` keys with their command and panel lines.
+`Core/tooltip_lines.lua` keeps its `extraRows` seam: it is generic and three
+lines long. The feed's two sections may stay: `Core/market.lua` loads them
+and nothing reads them.
+
+**To swap the mechanism:** implement `AmdbReagentSource` — a cache of
+`C_TradeSkillUI.GetRecipeSchematic` answers, a bundled table, a third party's
+crafting data — register it in `sources` ahead of or instead of the current
+ones, and give it a switch if it is a heuristic. The contributor contract and
+the rows do not change.
 
 ## 8. Sniper migration
 
@@ -1555,6 +1916,12 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   constants that are not events (`ANCHOR_NONE`, `ANCHOR_CURSOR`, `SLASH_AMDB1`,
   `SLASH_AMDB2`): a new one is listed there with its reason, never in the
   event tiers.
+- The reagents subsystem's game surface joins the three lists in the change
+  that uses it (§7.12): `C_Item.GetItemInfoByID`, `C_Item.GetItemInfo`,
+  `C_TooltipInfo` (`GetHyperlink`, the script path's lines), `C_Timer` and
+  `USE_COLON` as optional globals; `GET_ITEM_INFO_RECEIVED` as an optional
+  event. `Core/reagents/` is held to the empty allowlist like the rest of
+  `Core/`.
 
 ## 10. Test plan
 
@@ -1599,6 +1966,19 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   download hash, the folder; a carrier rendered by the real codec through
   the verifier; the routes; and one sync against a live loopback router.
 - Dashboard: the feed section links the addon manifest.
+- `feed.rs`, the two sections (batch 9): rendered after the records with
+  their guard lines, ascending keys, names escaped as header strings are,
+  `*makes` only when it is not 1; a non-ascending key and a key twice
+  refused in either section; the twin's two keys and their order; an empty
+  section renders nothing, not even its guard line, while the twin still
+  carries both keys (`{}` and `[]`).
+- `DatabaseExportService`, the two sections: names from one batched port
+  call over the exported ids only, a record without a catalog name left
+  out; the first ranked recipe per output; `ExportOptions.reagents = false`
+  empties both. Config: `[export].reagents` parses, defaults to `true`, a
+  typo in the key is refused like every other.
+- Addon bundle: the five `Core/reagents/` files and the adapter are embedded
+  (the drift test of §6.7 fails until they are).
 
 **Lua**
 
@@ -1618,7 +1998,10 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   or answers no string, and clearing it.
 - `tooltip_lines`: one test per line for shown and omitted, Shift detail,
   collapsed owner, each toggle; both samples of §7.6 line for line; `Live p05`
-  under the floor, absent for an older summary, not in the Shift detail.
+  under the floor, absent for an older summary, not in the Shift detail; a
+  contributor's rows after `Crafting` and before `Deal` and the other markets,
+  where the craft line stands when the record has none, and before the detail
+  footer.
 - `extra_tip`: creation, the owner set on every show, the rows, placement in
   pixels and again on demand, secret and unreadable layout, the sparkline.
 - `market_files`: the golden carrier loaded through a fake `...` and decoded by
@@ -1644,6 +2027,39 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
 - `public_api`: fresh tables per call, `GetAuctionBuyout` chaining, absent
   addon data, the documented field set of `GetMarketInfo` (31 fields),
   `p05Now` present and absent.
+- `market`, the two sections (batch 10): a malformed `names` or `recipes`
+  entry dropped and reported with the count, the rest kept; a carrier with
+  the guard lines and no entries; a carrier without them.
+- `reagents_tooltip_source`: the dump of Appendix A as a fixture — the `Use:`
+  line found, the reagent line read (`name (n)`, a bare name is one), the
+  crafted item from line 3 and, failing that, from the trigger suffix; no
+  `Use:` line; a `Use:` line with no reagent line (a summon toy); a name
+  with a comma inside merged with the next piece; a piece resolving to
+  nothing kept unpriced; nothing at all when no piece resolves.
+- `reagents_book_source`: a recipe line parsed (`id:qty`, `*makes`), names
+  filled from the section or shown as ids, nothing for an item the section
+  lacks, an entry whose output is not exported still answering.
+- `reagents_feed_names`: case-insensitive, the lowest id on a tie, the index
+  built once per market, nothing for a market without the section.
+- `reagents_service`: the sources in order behind their switches, the first
+  answer winning; a source that raises skipped for the call, reported once
+  and asked again; the price chain through the injected `prices`; `rows`
+  nil with the line off; `chain` answering the first id.
+- `reagents_rows`: the standard line and the Shift block of §7.12.7 line for
+  line; an unpriced reagent (`N of M`), a missing output, `makes` not
+  scaling the text, a collapsed context answering nothing.
+- `reagents_game`: the index built lazily over the market's ids through a
+  fake `GetItemInfoByID`, uncached ids requested in throttled batches, names
+  filled in on `GET_ITEM_INFO_RECEIVED`, one warm-up per market, and nothing
+  at all on a client without `C_Item`; `useLabel` reading `USE_COLON` where
+  present and the literal otherwise.
+- `tooltip`: with a contributor, the hook asks it once with the payload's
+  lines and keeps the answer; the Shift rebuild renders the kept answer
+  without asking again; a collapsed owner gets no extra rows; a contributor
+  that raises is reported once and detached; without one, nothing changes.
+- `settings`, `panel_rows`, `options`: the `reagents` line key in the
+  presets and in `lines`; `reagentsTooltip` off unless literally off; the
+  new checkbox; `/amdb reagents` and its three forms.
 
 **Sniper (batch 7, in its own repository)**
 
@@ -1698,6 +2114,15 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
    usage, a hovered item shows the database addon's market block alone (no
    second, inline block), and after a logout `AuctiMoggerUI.itemTooltip` is
    gone from the SavedVariables.
+9. Hover a recipe item in the auction house (a `Pattern: …`): with Shift the
+   `Reagents (p05)` block names every reagent with its latest p05 and `Crafts`
+   names the output with its market value; without Shift one `Reagents`
+   line. Hover the output itself: the book's block, beside the `Crafting`
+   line. `/amdb reagents`: the counts; `/amdb reagents tooltip off`: recipe
+   items show nothing, the output in the book still does; `/amdb reagents
+   off`: nothing anywhere. A recipe with a reagent the feed never saw: its
+   name without a price, `N of M`. A bag item, a chat link and a mail item:
+   the same block on each.
 9. Retail client, if available: steps 1–3 and 7.
 
 ## 11. Batches and steps
@@ -2049,6 +2474,94 @@ live beyond the floor.
 - Every §9 gate is green: `addon/scripts/ci_local.sh` (893 tests) and the
   tracker's fmt, clippy and tests.
 
+### Batch 9 — tracker: the `names` and `recipes` sections (§5.12, §5.13)
+
+**Status: implemented; not yet seen in game.**
+
+1. `NameEntry` and the two snapshot fields (§6.1); `names_for` on
+   `ItemCatalogRepository`, the SQLite implementation (one query), the fakes.
+   Landed as: `ItemCatalogRepository::names_for(flavor, ids)` with a default
+   that loops `by_id` (the fakes need nothing), and the SQLite override in
+   500-id chunks like `sell_prices`.
+2. `FeedCodec::carrier` renders both blocks after the records with their
+   guard lines; `json_twin` the two keys; the refusals (§6.2). The golden
+   fixtures regenerated with the new entries (§5.11).
+3. `DatabaseExportService` step 9; `ExportOptions.reagents` from
+   `[export].reagents` (§6.3), passed through by the scheduler and the CLI.
+   The crafting report is read once per build and feeds both the records'
+   craft group and the `recipes` section.
+4. Tests (§10): the renderer's section tests, the golden trio's section
+   check, the export's section test, the store's `names_for` across a chunk
+   boundary, the config switch. README (§6.9).
+
+- Every §9 gate is green: the tracker's fmt, clippy and 526 tests, and
+  `addon/scripts/ci_local.sh` (893 tests) over the regenerated golden carrier.
+- The current addon (0.1.2) loads a carrier with the sections unchanged: it
+  reads the three record tables and nothing else, and the guard lines create
+  tables it never looks at — checked by `market_files_spec` running the new
+  golden carrier through the real store.
+
+### Batch 10 — addon: the reagents subsystem (§7.12)
+
+**Status: implemented; not yet seen in game.**
+
+1. `Core/market.lua`: the builder's two tables, their validation and the
+   market's `names` / `recipes` fields (§5.9); specs.
+2. `Core/reagents/` — `rows`, `feed_names`, `book_source`, `tooltip_source`,
+   `service` — each with its spec (§10).
+3. `Adapters/reagents_game.lua` with its spec; the compat manifest,
+   `.luacheckrc` and `.luarc.json` in the same change (§9): `C_Item`,
+   `C_TooltipInfo`, `C_Timer` and `USE_COLON` as optional globals,
+   `GET_ITEM_INFO_RECEIVED` as an optional event.
+4. `Core/tooltip_lines.lua` appends `context.extraRows` before the detail
+   footer; `Adapters/tooltip.lua` takes an optional contributor and keeps
+   its answer (§7.5.2); specs. The adapter also reads the owner's lines
+   through `C_TooltipInfo.GetHyperlink` on the script path.
+5. `Core/settings.lua` (`reagents` line key, `reagentsTooltip`),
+   `Core/panel_rows.lua`, `Adapters/options.lua` (`/amdb reagents …`, the
+   client index handed over as `reagentsIndex` for its state line); specs.
+6. The TOC block and the adapter line; `addon_bundle.rs`; the addon bumped to
+   0.1.3; this file's §7.1 and the manifest version of §7.9.
+
+- What the implementation settled beyond the spec text: a name is kept only
+  with the id it resolved to (`craftedName` is nil when `crafted` is); the
+  summary says `0 of N reagents` when nothing is priced; the game index's
+  warm-up retries the ids the client did not hold once more, then stops; the
+  event frame is created with the timer, never without one.
+- A bootstrap spec loads the addon without the subsystem's six files and
+  pins the removal claim: the tooltip builds without a contributor and
+  nothing is said.
+- Every §9 gate is green: `addon/scripts/ci_local.sh` (965 tests) and the
+  tracker's fmt, clippy and 526 tests, the bundle drift test included.
+
+### Batch 11 — docs and in-game validation
+
+**Status: docs done; the in-game pass (§10, step 9) is the owner's and was
+not run.**
+
+1. README: the carrier sample, the configuration row and the authoring
+   snippet (§6.9) landed with batch 9; the feed bullet of "What it does"
+   names the two sections too. The addon README gained the `Reagents` line in
+   its standard sample and its line table, a `Reagents` section (the two
+   sources, the p05 cost against the `Crafting` cost, the Shift block, the
+   two switches and the two caveats of §13), the `reagents` command forms,
+   the `Parse recipe tooltips` box, the malformed-sections chat line and the
+   subsystem's removal note for developers.
+2. In game, step 9 of §10: not yet run. Findings go back into §10, §12 and
+   §13.
+
+Writing the README against the code found one drift. §7.6 and §7.12.7 put
+the standard `Reagents` line after `Crafting`, and the options panel lists
+it right after `Crafting` too; batch 10 had appended it after the
+other-market lines, following §7.3's looser wording. The code now follows
+the design — after `Crafting`, before `Deal` and the other markets, where
+the craft line stands when the record has none — and §7.3, §10 and the two
+specs say so. Nothing moved under Shift.
+
+- Every §9 gate is green: `addon/scripts/ci_local.sh` (966 tests) and the
+  tracker's bundle drift tests. The tracker's code is untouched by this
+  batch.
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2066,6 +2579,11 @@ live beyond the floor.
 | A redeploy keeps the feed volume, so an older tracker's carrier stays on disk until the first cycle. | The feed routes answer 404 for a file that is not of the current feed version (§6.5), and the addon reports a version 3 feed left in a slot (§7.11). |
 | Tooltip font lacks special glyphs on Forever. | Signs are `+` / `-` text; the sparkline is textures. |
 | A tooltip idiom of our own, where the default UI's is different, fails with no error in game: the attached frame stayed down through a whole session (§11). | The lifecycle follows the default UI's comparison tooltips, LibExtraTip and TSM (§7.5.2), and the first hover in game is run before a tooltip change is called done. |
+| The recipe tooltip's text is one client's: another flavor, locale or server may lay its lines out differently, and retail's carries no reagent line at all. | The parser keys on structure (the line after `Use:`, the first line after the blank), resolves names against ids it knows, answers nothing when none resolve; it has its own switch; the recipe-book source is exact and independent; another mechanism is one port implementation (§7.12). |
+| `Σ qty × p05` reads like a cost but assumes every unit fills at the 5th percentile. | The sum is labelled `p05 cost`; the crafting cost stays the tracker's own `Crafting` line (decision 12). |
+| The `names` section grows every market by about 190 KB, loaded at every login. | One string per record, indexed once per market on first use; `[export].reagents = false` drops both sections. |
+| The in-game index can request thousands of items. | Throttled batches in the background, once per market per session, and only after the feed's names missed. |
+| The reagent block makes the attached frame tall. | The standard level keeps one line; the block is Shift-only and behind the `reagents` line key. |
 
 ## 13. Known limitations and later work
 
@@ -2112,6 +2630,25 @@ live beyond the floor.
 - The addon routes send no validator (no ETag), and every sync downloads
   each addon file and carrier in full: about 300 KB for the whole addon and
   up to a few MB per market.
+- Reagents from the recipe tooltip (§7.12) are read from the Forever
+  client's text: retail's recipe tooltip carries no reagent line, so there
+  only the recipe-book source answers. `makes` is not in the text and reads
+  as 1; a name shared by several items resolves to the lowest id; a client in
+  another locale than the catalog's resolves nothing from names. The sum is
+  a p05 floor, not a crafting cost.
+- The attached frame only ever shows for an item the primary market has a
+  record for, and the reagent rows ride in that frame: a recipe item never
+  seen on the auction house gets no tooltip, reagents included. Letting a
+  contributor hold the frame up on its own would be a lifecycle change of
+  §7.5.2, left for later.
+- The recipe-tooltip parser is wired to the processor path's payload; on the
+  script path it reads the lines through `C_TooltipInfo.GetHyperlink`, and
+  without that namespace it sees no lines there.
+- This flavor's profession window lists learned recipes only
+  (`Blizzard_ProfessionsTemplates/Camelot/Blizzard_Professions.lua` forces
+  "show unlearned" off after every list), so the authoring snippet covers the
+  recipes a character knows; the rest of the book is written from Wowhead.
+  Whether `GetRecipeSchematic` answers for an unlearned id was not tested.
 
 ## Appendix A — research evidence
 
@@ -2137,6 +2674,27 @@ Other facts:
 - All pinned Lua tools are present on the development machine: WSL has
   Lua 5.1.5, luacheck 1.2.0 and busted 2.2.0; the sniper repository's
   gitignored `tools/` has StyLua 2.6.0 and lua-language-server 3.19.1.
+
+Checked in game on 2026-11-29 on the Forever client (interface 16001):
+
+- The tooltip of a recipe item (`item:14504`, Pattern: Runecloth Shoulders)
+  carries the output's own block (lines 3–10), `Use: Teaches you how to sew
+  Runecloth Shoulders.` (11), the reagent line `Bolt of Runecloth (7),
+  Ironweb Spider Silk (2), Rugged Leather (4), Rune Thread` (12 — no prefix;
+  a bare name is one unit) and `Requires Tailoring (260)` (13). A line has
+  `leftText`, `leftColor`, `type`, `wrapText` and nothing else; the payload
+  carries `id` and `hyperlink` for the recipe item alone. Names, never ids:
+  hence the `names` section (§5.12).
+- `C_Item.GetItemSpell` for that item answers `Learning`, 402265 — a generic
+  learn-spell shared by recipe items, so no item → recipe-spell path exists
+  client-side, and `GetRecipeSchematic` needs a spell id the tooltip never
+  carries.
+- `C_TradeSkillUI.GetFilteredRecipeIDs()` answers 119 ids with the tailoring
+  window open; `GetRecipeSchematic(18401)` answers `Bolt of Runecloth`,
+  output 14048, makes 1, one `Basic` required slot of 5 × 14047 — exact ids
+  and quantities where the spell id is known. For an id outside the list it
+  answers an empty schematic (no name, no output, 0–0, no slots), not an
+  error.
 
 ## Appendix B — extraction inventory
 
@@ -2187,3 +2745,19 @@ What moves out of the sniper repository (`Riketta/AuctiMogger` @ `83da07c`):
   two attached-tooltip implementations: the owner set on every attach, shown
   inside the post-call, released on `OnTooltipCleared`, a tooltip that is
   not theirs ignored.
+- **Blizzard interface code 1.60.1.70790**, professions: `Blizzard_ProfessionsTemplates/
+  Blizzard_ProfessionsRecipeSchematicForm.lua` (reagent slots read through
+  `ProfessionsUtil.GetRecipeSchematic`, a wrapper over
+  `C_TradeSkillUI.GetRecipeSchematic`), `Blizzard_Professions/
+  Blizzard_ProfessionsInspectRecipe.lua` (a schematic opened from a recipe
+  id alone), `Blizzard_ProfessionsTemplates/Camelot/Blizzard_Professions.lua`
+  (`SetShowUnlearned(false)` after every list; no unlearned entry in the
+  filter menu), `Blizzard_FrameXMLUtil/ProfessionsUtil.lua`
+  (`CreateRecipeReagentsForAllBasicReagents`), and the generated documents
+  `TradeSkillUIDocumentation.lua` / `TradeSkillUITypesDocumentation.lua`
+  (`CraftingRecipeSchematic`, `CraftingReagentSlotSchematic`). No stock code
+  maps a recipe item to its spell: `Blizzard_ProfessionsTemplates/
+  Blizzard_Professions.lua` maps an item to a recipe for recrafting only, by
+  GUID. TSM builds its recipe data by scanning the open profession window
+  (`LibTSMWoW/Source/API/TradeSkill.lua`: `GetFilteredRecipeIDs` →
+  `GetRecipeSchematic`); OribosExchange has no reagent logic.

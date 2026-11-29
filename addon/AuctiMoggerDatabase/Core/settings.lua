@@ -15,7 +15,7 @@ A.Core = A.Core or {}
 local Settings = {}
 A.Core.Settings = Settings
 
-Settings.LINE_KEYS = { "p05", "sold", "lastSale", "listed", "low", "sparkline", "craft", "deal", "markets" }
+Settings.LINE_KEYS = { "p05", "sold", "lastSale", "listed", "low", "sparkline", "craft", "reagents", "deal", "markets" }
 Settings.PRESETS = { "basic", "standard" }
 
 --- On/off state of every optional tooltip line (SPEC 7.7). A key that is
@@ -28,6 +28,7 @@ Settings.PRESETS = { "basic", "standard" }
 ---@field low boolean
 ---@field sparkline boolean
 ---@field craft boolean
+---@field reagents boolean the reagent block of SPEC 7.12
 ---@field deal boolean
 ---@field markets boolean
 
@@ -36,6 +37,7 @@ Settings.PRESETS = { "basic", "standard" }
 ---@field enabled boolean master switch
 ---@field shiftDetail boolean Shift shows the detail level
 ---@field coins boolean prices as the client's coin icons instead of text
+---@field reagentsTooltip boolean the recipe-tooltip parser source of SPEC 7.12
 ---@field lines AmdbLineSettings
 
 --- A per-character settings table (`AuctiMoggerDatabaseCharacter`): the
@@ -77,6 +79,7 @@ function Settings.defaults()
         enabled = true,
         shiftDetail = true,
         coins = false,
+        reagentsTooltip = true,
         lines = {
             p05 = true,
             sold = true,
@@ -85,6 +88,7 @@ function Settings.defaults()
             low = true,
             sparkline = true,
             craft = true,
+            reagents = true,
             deal = true,
             markets = true,
         },
@@ -106,6 +110,7 @@ function Settings.coerce(saved)
     settings.enabled = strictBoolean(rawget(saved, "enabled"), settings.enabled)
     settings.shiftDetail = strictBoolean(rawget(saved, "shiftDetail"), settings.shiftDetail)
     settings.coins = strictBoolean(rawget(saved, "coins"), settings.coins)
+    settings.reagentsTooltip = strictBoolean(rawget(saved, "reagentsTooltip"), settings.reagentsTooltip)
     local lines = rawget(saved, "lines")
     if type(lines) == "table" then
         for i = 1, #Settings.LINE_KEYS do
@@ -192,6 +197,7 @@ function Settings.setEnabled(settings, on)
     return true
 end
 
+--- Switches whether prices read as coin icons. Strict like the saved data.
 ---@param settings AmdbSettings
 ---@param on boolean
 ---@return boolean ok false when settings is not a table
@@ -200,6 +206,19 @@ function Settings.setCoins(settings, on)
         return false
     end
     settings.coins = on == true
+    return true
+end
+
+--- Switches the recipe-tooltip parser source of SPEC 7.12. Strict like the
+--- saved data.
+---@param settings AmdbSettings
+---@param on boolean
+---@return boolean ok false when settings is not a table
+function Settings.setReagentsTooltip(settings, on)
+    if type(settings) ~= "table" then
+        return false
+    end
+    settings.reagentsTooltip = on == true
     return true
 end
 

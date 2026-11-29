@@ -59,16 +59,19 @@ local ExtraTip = A.ExtraTip
 ---@field target AmdbTipTarget what the owner shows
 ---@field rows AmdbTipRow[] built for the `shift` detail level
 ---@field shift boolean the detail level the rows were built for
+---@field set AmdbReagentSet|nil what the contributor answered at the hook (SPEC 7.12); rendered again at the other level
 
 ---@class AmdbTooltipDeps
 ---@field store AmdbStore
 ---@field settings AmdbSettings the live settings, read at call time
 ---@field say fun(text: string, level: AmdbReportLevel) where a render error is reported
+---@field contributor AmdbReagentContributor|nil optional (SPEC 7.12): asks for a set at the hook and for rows at each build; absent, nothing changes
 
 ---@class AmdbTooltip
 ---@field store AmdbStore
 ---@field settings AmdbSettings
 ---@field say fun(text: string, level: AmdbReportLevel)
+---@field contributor AmdbReagentContributor|nil set to nil once it raised (reported once, detached)
 ---@field tip AmdbExtraTip the attached frame
 ---@field path AmdbHookPath the hook path in use; "none" until `register` ran
 ---@field busy boolean a render is running: a re-entrant display is dropped
@@ -142,16 +145,27 @@ local function isPetData(data)
     return kind == types.BattlePet
 end
 
---- What the owner's own GetItem names: the link is read under pcall and
---- screened, because a secret link is no link.
+--- What the owner's own GetItem names, as a link: nil when there is none.
 ---@param owner any
----@return AmdbTipTarget|nil target
-local function linkTarget(owner)
+---@return string|nil link
+local function ownerLink(owner)
     if type(owner) ~= "table" or type(owner.GetItem) ~= "function" then
         return nil
     end
     local ok, _, link = pcall(owner.GetItem, owner)
     if not ok or issecretvalue and issecretvalue(link) then
+        return nil
+    end
+    return type(link) == "string" and link or nil
+end
+
+--- What the owner's own GetItem names: the link is read under pcall and
+--- screened, because a secret link is no link.
+---@param owner any
+---@return AmdbTipTarget|nil target
+local function linkTarget(owner)
+    local link = ownerLink(owner)
+    if link == nil then
         return nil
     end
     local kind, id = Resolve.resolve(link)
@@ -178,6 +192,49 @@ local function resolve(owner, data)
         end
     end
     return linkTarget(owner)
+end
+
+--- The owner tooltip's left column, blank lines included: the processor
+--- payload's lines on that path; on the script path, the lines the client
+--- reads for the owner's link where `C_TooltipInfo` exists. Nil when neither
+--- is at hand. A secret text reads as blank.
+---@param owner any
+---@param data any the processor's payload, or nil on the script path
+---@return string[]|nil lines
+local function linesOf(owner, data)
+    local source = data
+    if source == nil then
+        local namespace = C_TooltipInfo
+        if type(namespace) ~= "table" or type(namespace.GetHyperlink) ~= "function" then
+            return nil
+        end
+        local link = ownerLink(owner)
+        if link == nil then
+            return nil
+        end
+        local ok, result = pcall(namespace.GetHyperlink, link)
+        if not ok then
+            return nil
+        end
+        source = result
+    end
+    if type(source) ~= "table" then
+        return nil
+    end
+    local lines = rawget(source, "lines")
+    if type(lines) ~= "table" then
+        return nil
+    end
+    local out = {}
+    for index = 1, #lines do
+        local line = lines[index]
+        local text = type(line) == "table" and rawget(line, "leftText") or nil
+        if issecretvalue and issecretvalue(text) then
+            text = nil
+        end
+        out[index] = type(text) == "string" and text or ""
+    end
+    return out
 end
 
 --- The record of a target in the primary market: items first, then
@@ -240,6 +297,7 @@ function Tooltip.new(deps)
     self.store = deps.store
     self.settings = deps.settings
     self.say = deps.say
+    self.contributor = deps.contributor
     self.tip = ExtraTip.new()
     self.path = "none"
     self.busy = false
@@ -319,19 +377,71 @@ function Tooltip:context(subject, owner, shift)
     }
 end
 
---- Builds the rows for a target the primary market has, and displays them at
---- once (SPEC 7.5.2).
+--- Asks the contributor for the reagents of a target (SPEC 7.12.3): the
+--- owner's lines are read here, at the hook, where the payload is at hand. A
+--- battle pet, no market, no contributor: nil. A contributor that raises is
+--- reported once and detached for the session.
 ---@param owner any
 ---@param target AmdbTipTarget
-function Tooltip:prepare(owner, target)
+---@param data any the processor's payload, or nil on the script path
+---@return AmdbReagentSet|nil set
+function Tooltip:resolveReagents(owner, target, data)
+    local contributor = self.contributor
+    if contributor == nil or target.kind == "pet" then
+        return nil
+    end
+    local market = self.store:primary()
+    if market == nil then
+        return nil
+    end
+    local ok, set = pcall(contributor.resolve, contributor, target.id, linesOf(owner, data), market)
+    if not ok then
+        self:report(set)
+        self.contributor = nil
+        return nil
+    end
+    return set
+end
+
+--- Builds the rows for a target the primary market has, and displays them at
+--- once (SPEC 7.5.2). `data` is the processor's payload at the hook, where the
+--- contributor is asked; a rebuild (Shift) passes the set it answered instead.
+---@param owner any
+---@param target AmdbTipTarget
+---@param data any the processor's payload, or nil on the script path and on a rebuild
+---@param kept AmdbReagentSet|nil the set answered at the hook, on a rebuild
+function Tooltip:prepare(owner, target, data, kept)
     local subject = locate(self.store, target)
     if subject == nil then
         self:hide()
         return
     end
+    local set = kept ~= nil and kept or self:resolveReagents(owner, target, data)
     local shift = self:detailWanted(owner)
-    local rows = TooltipLines.build(subject.record, self:context(subject, owner, shift))
-    self:display({ owner = owner, target = target, rows = rows, shift = shift })
+    local context = self:context(subject, owner, shift)
+    context.extraRows = self:extraRows(set, context)
+    local rows = TooltipLines.build(subject.record, context)
+    self:display({ owner = owner, target = target, rows = rows, shift = shift, set = set })
+end
+
+--- The contributor's rows for a set at the context's level; nil without a
+--- contributor or a set. A contributor that raises is reported once and
+--- detached for the session.
+---@param set AmdbReagentSet|nil
+---@param context AmdbTipContext
+---@return AmdbTipRow[]|nil rows
+function Tooltip:extraRows(set, context)
+    local contributor = self.contributor
+    if contributor == nil or set == nil then
+        return nil
+    end
+    local ok, rows = pcall(contributor.rows, contributor, set, context)
+    if not ok then
+        self:report(rows)
+        self.contributor = nil
+        return nil
+    end
+    return rows
 end
 
 --- Shows the frame for `pending` beside its owner. The owner's own shown
@@ -389,7 +499,7 @@ function Tooltip:onTooltip(owner, data)
             self:hide()
             return
         end
-        self:prepare(owner, target)
+        self:prepare(owner, target, data, nil)
     end)
     if not ok then
         self:report(err)
@@ -410,7 +520,8 @@ function Tooltip:onModifier(key)
     if self:detailWanted(shown.owner) == shown.shift then
         return
     end
-    local ok, err = pcall(self.prepare, self, shown.owner, shown.target)
+    -- The rebuild renders the set the hook answered; the lines are not re-read.
+    local ok, err = pcall(self.prepare, self, shown.owner, shown.target, nil, shown.set)
     if not ok then
         self:report(err)
     end

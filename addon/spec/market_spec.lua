@@ -992,6 +992,88 @@ describe("Store: stats", function()
     end)
 end)
 
+describe("Store: the reagents sections (SPEC 5.12, 5.13)", function()
+    --- Commits a builder carrying the given sections and no record.
+    ---@param names table|nil
+    ---@param recipes table|nil
+    ---@return AmdbMarket market
+    ---@return string[] reports
+    local function withSections(names, recipes)
+        local _, store = fresh()
+        local builder = store:begin(header())
+        for id, value in pairs(names or {}) do
+            builder.names[id] = value
+        end
+        for id, value in pairs(recipes or {}) do
+            builder.recipes[id] = value
+        end
+        return commitOpen(store)
+    end
+
+    it("opens the builder with the two section tables, and a carrier without them loads empty ones", function()
+        local _, store = fresh()
+        local builder = store:begin(header())
+        assert.same({}, builder.names)
+        assert.same({}, builder.recipes)
+        -- The guard line a carrier writes creates the table on a builder that
+        -- lacked it, which is what an addon built before the sections does.
+        builder.names = nil
+        builder.names = builder.names or {}
+        builder.names[25] = "Vanish"
+        local market, reports = commitOpen(store)
+        assert.same({ "Vanish" }, { market.names[25] })
+        assert.same({}, market.recipes)
+        assert.equals(0, market.droppedSections)
+        assert.same({}, reports)
+    end)
+
+    it("keeps the names and parses the recipe lines, one make's reagents each", function()
+        local market, reports = withSections({ [25] = "Vanish", [2589] = "Linen Cloth" }, {
+            [14048] = "14047:5",
+            [34335] = "34336:2,19440:1*5",
+        })
+        assert.equals("Linen Cloth", market.names[2589])
+        assert.same({ makes = 1, reagents = { { item = 14047, qty = 5 } } }, market.recipes[14048])
+        assert.same(
+            { makes = 5, reagents = { { item = 34336, qty = 2 }, { item = 19440, qty = 1 } } },
+            market.recipes[34335]
+        )
+        assert.equals(0, market.droppedSections)
+        assert.same({}, reports)
+    end)
+
+    it("drops a malformed entry, counts it apart from the records, and keeps the rest", function()
+        local market, reports = withSections({
+            [25] = "Vanish",
+            [117] = "",
+            [2589] = "Line\nBreak",
+            ["7"] = "Not An Id",
+            [191460] = 42,
+        }, {
+            [14048] = "14047:5",
+            [1] = "2:0",
+            [2] = "2:1,,3:1",
+            [3] = "2:1,2:2",
+            [4] = "2:1*0",
+            [5] = "",
+            [6] = "abc",
+            ["8"] = "2:1",
+        })
+        assert.same({ [25] = "Vanish" }, market.names)
+        assert.same({ [14048] = market.recipes[14048] }, market.recipes)
+        assert.equals(11, market.droppedSections)
+        assert.equals(0, market.dropped)
+        assert.equals(1, #reports)
+        assert.equals("market \"alpha\": 4 name(s), 7 recipe(s) dropped (malformed sections)", reports[1])
+    end)
+
+    it("reads a recipe for an item the market does not export all the same", function()
+        local market = withSections(nil, { [999] = "25:1" })
+        assert.same({ makes = 1, reagents = { { item = 25, qty = 1 } } }, market.recipes[999])
+        assert.is_nil(market:record(999))
+    end)
+end)
+
 describe("Market: snapshotAge", function()
     it("answers per kind from the header stamps", function()
         local _, store = fresh()

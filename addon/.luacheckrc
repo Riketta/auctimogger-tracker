@@ -51,6 +51,9 @@ local GAME_FACING = {
 	"UIParent",
 	"time",
 	-- optional
+	"C_Item",
+	"C_Timer",
+	"C_TooltipInfo",
 	"Enum",
 	"GetMoneyString",
 	"ItemRefTooltip",
@@ -58,6 +61,7 @@ local GAME_FACING = {
 	"MenuUtil",
 	"Settings",
 	"TooltipDataProcessor",
+	"USE_COLON",
 	"issecretvalue",
 	"print",
 	-- authored

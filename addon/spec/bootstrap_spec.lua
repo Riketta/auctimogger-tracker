@@ -52,13 +52,30 @@ local FILES = {
     "Core/tooltip_lines.lua",
     "Core/anchor.lua",
     "Core/panel_rows.lua",
+    "Core/reagents/rows.lua",
+    "Core/reagents/feed_names.lua",
+    "Core/reagents/book_source.lua",
+    "Core/reagents/tooltip_source.lua",
+    "Core/reagents/service.lua",
     "Adapters/market_files.lua",
     "Adapters/compat.lua",
+    "Adapters/reagents_game.lua",
     "Adapters/extra_tip.lua",
     "Adapters/tooltip.lua",
     "Adapters/options.lua",
     "Adapters/public_api.lua",
     "bootstrap.lua",
+}
+
+-- The reagents subsystem of SPEC 7.12 on its own: the files a removal takes
+-- with it.
+local REAGENTS_FILES = {
+    "Core/reagents/rows.lua",
+    "Core/reagents/feed_names.lua",
+    "Core/reagents/book_source.lua",
+    "Core/reagents/tooltip_source.lua",
+    "Core/reagents/service.lua",
+    "Adapters/reagents_game.lua",
 }
 
 local MARKET = [[
@@ -85,14 +102,16 @@ local STUBS = {
 
 -- What registering the options panel creates at the login, after the tooltip:
 -- its frame, then one control per row of the model (Core/panel_rows.lua): the
--- master switch's checkbox, the two preset buttons, nine line checkboxes, Shift
--- detail's and the coin icons', and the primary-market picker. A font string is
--- not a frame.
+-- master switch's checkbox, the two preset buttons, ten line checkboxes, Shift
+-- detail's, the coin icons' and the recipe-tooltip parser's, and the
+-- primary-market picker. A font string is not a frame.
 local PANEL_CREATED = {
     "Frame",
     "CheckButton",
     "Button",
     "Button",
+    "CheckButton",
+    "CheckButton",
     "CheckButton",
     "CheckButton",
     "CheckButton",
@@ -161,6 +180,19 @@ local function clear(list)
     for i = #list, 1, -1 do
         list[i] = nil
     end
+end
+
+--- Whether `list` holds `value`.
+---@param list any[]
+---@param value any
+---@return boolean present
+local function holds(list, value)
+    for index = 1, #list do
+        if list[index] == value then
+            return true
+        end
+    end
+    return false
 end
 
 --- The status line of SPEC 7.11 as bootstrap builds it: what a test expects.
@@ -256,11 +288,12 @@ describe("bootstrap", function()
     end)
 
     --- The addon in TOC order, the chat recorded and the clock pinned to NOW.
+    ---@param files string[]|nil the files to load, TOC order; every file by default
     ---@return table A namespace
     ---@return string[] lines what reached chat
-    local function boot()
+    local function boot(files)
         local lines = {}
-        local A = Loader.load(Loader.namespace(), unpack(FILES))
+        local A = Loader.load(Loader.namespace(), unpack(files or FILES))
         A.chat = function(text)
             lines[#lines + 1] = text
         end
@@ -323,6 +356,32 @@ describe("bootstrap", function()
         -- A second login builds nothing twice.
         fire("PLAYER_LOGIN")
         assert.same(CREATED_AT_LOGIN, created)
+    end)
+
+    it("wires the reagents subsystem as the tooltip's contributor and the command's index (SPEC 7.12.9)", function()
+        local A = boot()
+        fire("PLAYER_LOGIN")
+        assert.is_table(A.tooltip.contributor)
+        assert.is_table(A.options.reagentsIndex)
+        -- Nothing of it created a frame at the login: the index is lazy.
+        assert.same(CREATED_AT_LOGIN, created)
+    end)
+
+    it("builds the tooltip without a contributor when the reagents subsystem is gone (SPEC 7.12.9)", function()
+        local files = {}
+        for _, path in ipairs(FILES) do
+            if not holds(REAGENTS_FILES, path) then
+                files[#files + 1] = path
+            end
+        end
+        local A, lines = boot(files)
+        fire("PLAYER_LOGIN")
+        assert.is_table(A.tooltip)
+        assert.is_nil(A.tooltip.contributor)
+        assert.is_nil(A.options.reagentsIndex)
+        -- Nothing was said: an absent subsystem is not a failure. The status
+        -- line alone reached chat.
+        assert.equals(1, #lines)
     end)
 
     it("applies the coin icons the saved settings ask for at the login, once the client can draw them", function()

@@ -48,10 +48,12 @@ local LABELS = {
     "30-day low",
     "30-day chart",
     "Crafting",
+    "Reagents",
     "Deal",
     "Other markets",
     "Hold Shift for detail",
     "Coin icons for prices",
+    "Parse recipe tooltips",
     "Market",
     "Primary market",
 }
@@ -272,9 +274,9 @@ describe("the options panel", function()
     ---@return boolean every
     local function linesChecked(on)
         local boxes = createdOf("CheckButton")
-        -- The first box is the master switch; the last two are Shift detail and
-        -- the coin icons.
-        for index = 2, #boxes - 2 do
+        -- The first box is the master switch; the last three are Shift detail,
+        -- the coin icons and the recipe-tooltip parser.
+        for index = 2, #boxes - 3 do
             if boxes[index].checked ~= on then
                 return false
             end
@@ -448,7 +450,7 @@ describe("the options panel", function()
             -- Ours until the Settings UI parents it: it must not stand on the screen.
             assert.is_false(frame.shown)
             assert.same({ 600, 0 }, frame.size)
-            assert.equals(516, frame.height)
+            assert.equals(568, frame.height)
             assert.equals("Frame", frame.kind)
             assert.is_nil(frame.template)
             assert.equals(rawget(_G, "UIParent"), frame.parent)
@@ -533,6 +535,8 @@ describe("the options panel", function()
                 "CheckButton",
                 "CheckButton",
                 "CheckButton",
+                "CheckButton",
+                "CheckButton",
                 "Button",
             }, pluck(created, "kind"))
             assert.equals("UICheckButtonTemplate", createdOf("CheckButton")[1].template)
@@ -557,7 +561,7 @@ describe("the options panel", function()
         it("gives the titles the brand color of SPEC 7.5.4, and the labels the client's own", function()
             register()
             assert.same({ 1, 125 / 255, 10 / 255 }, strings[3].textColor)
-            assert.same({ 1, 125 / 255, 10 / 255 }, strings[15].textColor)
+            assert.same({ 1, 125 / 255, 10 / 255 }, strings[17].textColor)
             assert.is_nil(strings[1].textColor)
             assert.equals("GameFontHighlight", strings[1].font)
             assert.equals("GameFontNormal", statusText().font)
@@ -603,7 +607,7 @@ describe("the options panel", function()
             register()
             assert.equals(TARGET, pickerOf().text)
             assert.is_true(pickerOf().enabled)
-            assert.equals("Primary market", strings[16].text)
+            assert.equals("Primary market", strings[18].text)
         end)
 
         it("reads the settings it is registered under", function()
@@ -781,13 +785,13 @@ describe("the options panel", function()
             assert.is_false(old.shown)
             assert.is_false(oldLabel.shown)
             -- The frame follows the rows: 26 pixels for 60.
-            assert.equals(516 - 26 + 60, options.panel.frame.height)
+            assert.equals(568 - 26 + 60, options.panel.frame.height)
             local standIn = statusText()
             A.Core.PanelRows.build = realBuild
             assert.is_true(options:refreshPanel())
             assert.is_true(checkboxOf("Enable tooltips").shown)
             assert.is_false(standIn.shown)
-            assert.equals(516, options.panel.frame.height)
+            assert.equals(568, options.panel.frame.height)
         end)
 
         it("takes the rows down that a shorter model no longer has", function()
@@ -803,7 +807,7 @@ describe("the options panel", function()
             assert.is_true(options:refreshPanel())
             assert.is_false(status.shown)
             assert.is_nil(options.panel.regions[#rows + 1])
-            assert.equals(516 - 60, options.panel.frame.height)
+            assert.equals(568 - 60, options.panel.frame.height)
             A.Core.PanelRows.build = realBuild
         end)
     end)

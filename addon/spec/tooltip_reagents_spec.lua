@@ -1,0 +1,386 @@
+-- Specs for the reagents subsystem as the tooltip's optional contributor
+-- (SPEC 7.12.3 and 7.5.2): asked once at the hook with the payload's lines,
+-- its answer kept for the Shift rebuild, its rows placed after the craft line
+-- at the standard level, a raising contributor reported once and detached.
+--
+-- The real store, decoder, row builder and attached frame run together over
+-- the golden carrier, as in tooltip_spec.lua; the contributors are recording
+-- fakes, and one test runs the real service.
+
+local Loader = require("spec.helpers.loader")
+
+local FILES = {
+    "Core/pack.lua",
+    "Core/record.lua",
+    "Core/market.lua",
+    "Core/settings.lua",
+    "Core/format.lua",
+    "Core/resolve.lua",
+    "Core/tooltip_lines.lua",
+    "Core/anchor.lua",
+    "Core/reagents/rows.lua",
+    "Core/reagents/feed_names.lua",
+    "Core/reagents/book_source.lua",
+    "Core/reagents/tooltip_source.lua",
+    "Core/reagents/service.lua",
+    "Adapters/market_files.lua",
+    "Adapters/extra_tip.lua",
+    "Adapters/tooltip.lua",
+}
+
+local NOW = 1795560000
+local GOLDEN = Loader.FIXTURES .. "/database_v4.lua"
+
+-- Item 25 of the golden carrier: the fixture's recipe, two Hardened Stone
+-- (117) a make, named Vanish.
+local LINK = "|cff1eff00|Hitem:25::::::::120:::::|h[An Item]|h|r"
+
+local DIM = "|cff666e80"
+local RESET = "|r"
+local FOOTER_25 = DIM .. "25 · item · feed v4" .. RESET
+
+local REAGENT_ROW = { left = "Reagents", right = "p05 cost" }
+
+--- An owner tooltip that records its hooks (as tooltip_spec.lua's).
+---@param link any what GetItem answers as the link
+---@return table owner
+local function newOwner(link)
+    local owner = { link = link, shown = false, collapsed = false, hooks = {} }
+    function owner:HookScript(script, handler)
+        self.hooks[script] = handler
+    end
+    function owner:IsShown()
+        return self.shown
+    end
+    function owner:GetItem()
+        return "An Item", self.link
+    end
+    function owner:IsTooltipCollapsed()
+        return self.collapsed
+    end
+    function owner:GetLeft()
+        return 400
+    end
+    function owner:GetRight()
+        return 600
+    end
+    function owner:GetEffectiveScale()
+        return 1
+    end
+    return owner
+end
+
+--- The attached frame, recording what is rendered into it.
+---@return table frame
+local function newFrame()
+    local frame = { lines = {}, points = {}, shown = false }
+    function frame:NumLines()
+        return #self.lines
+    end
+    function frame:SetOwner(owner, anchor)
+        self.owner = owner
+        self.anchor = anchor
+    end
+    function frame:ClearLines()
+        self.lines = {}
+    end
+    function frame:ClearAllPoints()
+        self.points = {}
+    end
+    function frame:SetPoint(...)
+        self.points[#self.points + 1] = { ... }
+    end
+    function frame:AddLine(text)
+        self.lines[#self.lines + 1] = { text }
+    end
+    function frame:AddDoubleLine(left, right)
+        self.lines[#self.lines + 1] = { left, right }
+    end
+    function frame:Show()
+        self.shown = true
+    end
+    function frame:Hide()
+        self.shown = false
+    end
+    function frame:GetWidth()
+        return 200
+    end
+    function frame:GetEffectiveScale()
+        return 1
+    end
+    function frame:GetName()
+        return "AuctiMoggerDatabaseTip"
+    end
+    return setmetatable(frame, {
+        __index = function()
+            return function() end
+        end,
+    })
+end
+
+--- A recording contributor over a fixed set, or one that raises.
+---@param raising boolean|nil
+---@return table contributor
+---@return table calls
+local function newContributor(raising)
+    local calls = { resolve = {}, rows = {} }
+    local set = {
+        recipe = {
+            origin = "tooltip",
+            crafted = 13852,
+            craftedName = "Runecloth Shoulders",
+            makes = 1,
+            reagents = { { name = "Rune Thread", qty = 1, item = 14341 } },
+        },
+        prices = {},
+        outputReference = nil,
+    }
+    return {
+        resolve = function(_, itemID, lines, market)
+            calls.resolve[#calls.resolve + 1] = { itemID, lines, market }
+            if raising then
+                error("resolve failed", 0)
+            end
+            return set
+        end,
+        rows = function(_, kept, context)
+            calls.rows[#calls.rows + 1] = { kept, context.shift }
+            if raising then
+                error("rows failed", 0)
+            end
+            return { REAGENT_ROW }
+        end,
+    },
+        calls
+end
+
+--- A color code stripped: the row texts compare in plain.
+---@param text string
+---@return string plain
+local function plain(text)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+describe("the reagents contributor", function()
+    local saved = {}
+    local STUBS = { "CreateFrame", "UIParent", "GameTooltip", "ItemRefTooltip", "C_TooltipInfo", "issecretvalue" }
+    local A
+    local frame
+    local gameTooltip
+    local itemRef
+    local said
+    local shift
+
+    --- Hovers an item the way the game does: the hook, then the owner's show.
+    ---@param tooltip table
+    ---@param id integer|nil
+    local function hover(tooltip, id)
+        gameTooltip.shown = false
+        tooltip:onTooltip(gameTooltip, { id = id or 25, type = "item" })
+        gameTooltip.shown = true
+    end
+
+    --- The index of the rendered line equal to `row`, or nil.
+    ---@param row table
+    ---@return integer|nil index
+    local function lineWith(row)
+        for index = 1, #frame.lines do
+            if frame.lines[index][1] == row.left and frame.lines[index][2] == row.right then
+                return index
+            end
+        end
+        return nil
+    end
+
+    --- The right-hand text of the one line whose label is `left`.
+    ---@param left string
+    ---@return string|nil right
+    local function rightOf(left)
+        for index = 1, #frame.lines do
+            if frame.lines[index][1] == left then
+                return frame.lines[index][2]
+            end
+        end
+        return nil
+    end
+
+    before_each(function()
+        for _, name in ipairs(STUBS) do
+            saved[name] = rawget(_G, name)
+        end
+        said = {}
+        shift = false
+        frame = newFrame()
+        rawset(_G, "CreateFrame", function()
+            return frame
+        end)
+        rawset(_G, "UIParent", {
+            GetRight = function()
+                return 1920
+            end,
+            GetEffectiveScale = function()
+                return 1
+            end,
+        })
+        rawset(_G, "IsShiftKeyDown", function()
+            return shift
+        end)
+        rawset(_G, "issecretvalue", nil)
+        rawset(_G, "C_TooltipInfo", nil)
+        gameTooltip = newOwner(LINK)
+        itemRef = newOwner(LINK)
+        rawset(_G, "GameTooltip", gameTooltip)
+        rawset(_G, "ItemRefTooltip", itemRef)
+
+        A = Loader.load(Loader.namespace(), unpack(FILES))
+        A.clock = function()
+            return NOW
+        end
+        Loader.carrier(A, GOLDEN)
+    end)
+
+    after_each(function()
+        for _, name in ipairs(STUBS) do
+            rawset(_G, name, saved[name])
+        end
+    end)
+
+    --- The tooltip over a contributor.
+    ---@param contributor table|nil
+    ---@return table tooltip
+    local function tooltipOver(contributor)
+        return A.Tooltip.new({
+            store = A.store,
+            settings = A.Core.Settings.defaults(),
+            say = function(text, level)
+                said[#said + 1] = { text, level }
+            end,
+            contributor = contributor,
+        })
+    end
+
+    it(
+        "is asked once at the hook, with the payload's left column, and its rows follow the craft line's place",
+        function()
+            local contributor, calls = newContributor()
+            local tooltip = tooltipOver(contributor)
+            tooltip:onTooltip(gameTooltip, {
+                id = 25,
+                type = "item",
+                lines = {
+                    { leftText = "An Item" },
+                    { leftText = "" },
+                    { leftText = "Use: Teaches you how to sew." },
+                    { rightText = "x" },
+                },
+            })
+            assert.equals(1, #calls.resolve)
+            assert.equals(25, calls.resolve[1][1])
+            assert.same({ "An Item", "", "Use: Teaches you how to sew.", "" }, calls.resolve[1][2])
+            assert.equals(A.store:primary(), calls.resolve[1][3])
+            assert.equals(1, #calls.rows)
+            -- Item 25 has no craft, deal or other-market line: the sparkline is the
+            -- last of the builder's own, and the contributor's row stands after it.
+            assert.equals("30 days", frame.lines[#frame.lines - 1][1])
+            assert.equals(#frame.lines, lineWith(REAGENT_ROW), "after the builder's rows, where the craft line stands")
+        end
+    )
+
+    it("renders the kept set again under Shift without asking twice, before the detail footer", function()
+        local contributor, calls = newContributor()
+        local tooltip = tooltipOver(contributor)
+        hover(tooltip)
+        assert.equals(1, #calls.resolve)
+        shift = true
+        tooltip:onModifier("LSHIFT")
+        assert.equals(1, #calls.resolve, "the lines are not re-read")
+        assert.equals(2, #calls.rows)
+        assert.is_true(calls.rows[2][2], "built for the detail level")
+        assert.equals(calls.rows[1][1], calls.rows[2][1], "the same set")
+        assert.equals(#frame.lines - 1, lineWith(REAGENT_ROW), "before the footer")
+        assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+    end)
+
+    it("gives a collapsed owner none of the rows", function()
+        local tooltip = tooltipOver(newContributor())
+        gameTooltip.collapsed = true
+        hover(tooltip)
+        assert.is_nil(lineWith(REAGENT_ROW))
+        assert.equals(4, #frame.lines, "the header and the three basics")
+    end)
+
+    it("reads the lines through C_TooltipInfo on the script path, where the client has it", function()
+        rawset(_G, "C_TooltipInfo", {
+            GetHyperlink = function()
+                return { lines = { { leftText = "From the client" }, { leftText = nil } } }
+            end,
+        })
+        local contributor, calls = newContributor()
+        tooltipOver(contributor):onTooltip(itemRef, nil)
+        assert.same({ "From the client", "" }, calls.resolve[1][2])
+        rawset(_G, "C_TooltipInfo", nil)
+        local other, otherCalls = newContributor()
+        tooltipOver(other):onTooltip(itemRef, nil)
+        assert.is_nil(otherCalls.resolve[1][2], "no C_TooltipInfo: no lines")
+    end)
+
+    it("reports a contributor that raised once, and goes on without it", function()
+        local tooltip = tooltipOver(newContributor(true))
+        hover(tooltip)
+        assert.same({ { "tooltip error (reported once): resolve failed", "bad" } }, said)
+        assert.is_nil(tooltip.contributor, "detached")
+        hover(tooltip)
+        assert.is_nil(lineWith(REAGENT_ROW))
+        assert.equals(1, #said)
+    end)
+
+    it("changes nothing without a contributor", function()
+        local tooltip = tooltipOver(nil)
+        hover(tooltip)
+        assert.is_nil(tooltip.contributor)
+        -- The standard level, as ever: the sparkline closes it.
+        assert.equals("30 days", frame.lines[#frame.lines][1])
+        assert.is_nil(rightOf("Reagents"))
+        assert.same({}, said)
+    end)
+
+    it("runs the real service over the golden carrier: a crafted item's book entry prices its reagent", function()
+        local R = A.Core.Reagents
+        local market = A.store:primary()
+        local reagents = R.Service.new({
+            sources = { { source = R.BookSource.new() } },
+            prices = {
+                latest = function(_, itemID)
+                    local record = market:record(itemID)
+                    if record == nil then
+                        return nil
+                    end
+                    -- The newest span the record holds.
+                    for _, name in ipairs({ "d1", "d7", "d14", "d30" }) do
+                        local block = record.spans[name]
+                        if block ~= nil then
+                            return block.p05
+                        end
+                    end
+                    return nil
+                end,
+            },
+            recordOf = function(itemID)
+                return market:record(itemID)
+            end,
+        })
+        local tooltip = tooltipOver(reagents)
+        hover(tooltip)
+        local right = rightOf("Reagents") or ""
+        assert.is_not_nil(rightOf("Reagents"), "the reagent line")
+        assert.is_true(plain(right):find("p05 cost · 1 reagent", 1, true) ~= nil, right)
+        assert.is_true(plain(right):find("output ", 1, true) ~= nil, "item 25 has a reference value")
+        assert.same({}, said)
+        shift = true
+        tooltip:onModifier("LSHIFT")
+        assert.equals("Reagents (p05)", frame.lines[#frame.lines - 3][1])
+        assert.equals("  Hardened Stone  ×2", frame.lines[#frame.lines - 2][1])
+        assert.equals("Crafts", frame.lines[#frame.lines - 1][1])
+        assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+    end)
+end)

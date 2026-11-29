@@ -11,6 +11,9 @@
 		"AuctiMoggerDatabase",
 		"AuctiMoggerDatabaseTip",
 		"before_each",
+		"C_Item",
+		"C_Timer",
+		"C_TooltipInfo",
 		"CreateFrame",
 		"describe",
 		"Enum",
@@ -40,7 +43,8 @@
 		"teardown",
 		"time",
 		"TooltipDataProcessor",
-		"UIParent"
+		"UIParent",
+		"USE_COLON"
 	],
 	"diagnostics.severity": {
 		"unused-local": "Warning"

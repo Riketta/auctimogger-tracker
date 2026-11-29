@@ -38,12 +38,14 @@ local SPAN_NAMES = { "d1", "d7", "d14", "d30" }
 ---@field say fun(text: string) the chat sink, one line a call
 ---@field persist fun() writes both settings tables back to SavedVariables
 ---@field statusLine fun(store: AmdbStore, now: number): string the status line of SPEC 7.11, for the panel
+---@field reagentsIndex AmdbGameIndex|nil the client-cache name index of SPEC 7.12, for `/amdb reagents`; nil without the subsystem
 
 ---@class AmdbOptions
 ---@field store AmdbStore
 ---@field settings AmdbSettings
 ---@field character AmdbCharacterSettings
 ---@field tooltip AmdbTooltip|nil
+---@field reagentsIndex AmdbGameIndex|nil
 ---@field chat fun(text: string) the chat sink handed in
 ---@field persist fun()
 ---@field statusLine fun(store: AmdbStore, now: number): string the status line of SPEC 7.11
@@ -94,6 +96,20 @@ local function plain(text)
         clean = clean:sub(1, 64) .. "..."
     end
     return clean
+end
+
+--- How many entries a table holds; 0 for anything else.
+---@param values any
+---@return integer count
+local function countOf(values)
+    if type(values) ~= "table" then
+        return 0
+    end
+    local count = 0
+    for _ in pairs(values) do
+        count = count + 1
+    end
+    return count
 end
 
 --- Which preset the optional lines amount to: "basic" when every one is off,
@@ -189,6 +205,8 @@ local HELP = {
     "/amdb <line> on|off - one optional line: " .. table.concat(Preferences.LINE_KEYS, ", "),
     "/amdb shift on|off - Shift shows the detail level",
     "/amdb coins on|off - prices as coin icons instead of text",
+    "/amdb reagents - the reagent lines: switches, and the primary market's names and recipes",
+    "/amdb reagents on|off · reagents tooltip on|off - the line; the recipe-tooltip parser alone",
     "/amdb decode <item> - every decoded field of the item",
     "/amdb help - this list",
 }
@@ -206,6 +224,7 @@ function Options.new(deps)
     self.chat = deps.say
     self.persist = deps.persist
     self.statusLine = deps.statusLine
+    self.reagentsIndex = deps.reagentsIndex
     self.panel = nil
     return self
 end
@@ -299,6 +318,10 @@ function Options:handle(msg)
         else
             self:usage("coins on|off")
         end
+        return
+    end
+    if command == "reagents" then
+        self:reagents(argument)
         return
     end
     if command == "decode" then
@@ -564,6 +587,68 @@ function Options:setCoins(on)
         return
     end
     self:reply("coin icons " .. (on and "on" or "off"))
+end
+
+--- The command: the reagent lines of SPEC 7.12.8. Bare, their state; `on` /
+--- `off`, the line (the line key's own form); `tooltip on|off`, the
+--- recipe-tooltip parser alone.
+---@param argument string what followed `/amdb reagents`
+function Options:reagents(argument)
+    if argument == "" then
+        self:reagentsStatus()
+        return
+    end
+    if argument == "on" or argument == "off" then
+        self:setLine("reagents", argument == "on")
+        return
+    end
+    if argument == "tooltip on" or argument == "tooltip off" then
+        self:setReagentsTooltip(argument == "tooltip on")
+        return
+    end
+    self:usage("reagents [on|off] | reagents tooltip on|off")
+end
+
+--- The state of the reagent lines: the two switches, and what the primary
+--- market and the client's cache hold for them.
+function Options:reagentsStatus()
+    local line = Preferences.isLineOn(self.settings, "reagents")
+    local parse = self.settings.reagentsTooltip == true
+    local state = {
+        "reagents line " .. (line and Format.colorize("good", "on") or bad("off")),
+        "recipe tooltip parse " .. (parse and Format.colorize("good", "on") or bad("off")),
+    }
+    local market = self.store:primary()
+    if market == nil then
+        state[#state + 1] = bad(Options.TEXT.NO_DATA)
+    else
+        state[#state + 1] = market.target
+            .. " · "
+            .. Format.count(countOf(market.names))
+            .. " names · "
+            .. Format.count(countOf(market.recipes))
+            .. " recipes"
+    end
+    if self.reagentsIndex ~= nil then
+        state[#state + 1] = "client item index " .. Format.count(self.reagentsIndex:size())
+    end
+    self:reply(table.concat(state, " · "))
+end
+
+--- Applies whether the recipe-tooltip parser source answers, and writes it
+--- back at once. Shared by the command and the panel.
+---@param on boolean
+function Options:applyReagentsTooltip(on)
+    Preferences.setReagentsTooltip(self.settings, on)
+    self.persist()
+    self:refreshPanel()
+end
+
+--- The command: whether the recipe-tooltip parser source answers.
+---@param on boolean
+function Options:setReagentsTooltip(on)
+    self:applyReagentsTooltip(on)
+    self:reply("recipe tooltip parse " .. (on and "on" or "off"))
 end
 
 --- Prints every decoded field of one record: the raw numbers, as the wire
@@ -1190,7 +1275,7 @@ function Options:dropPanel()
 end
 
 --- A checkbox of the panel was clicked: the key names the master switch, Shift
---- detail, the coin icons or an optional line.
+--- detail, the coin icons, the recipe-tooltip parser or an optional line.
 ---@param key string|nil
 ---@param on boolean
 function Options:onPanelToggle(key, on)
@@ -1200,6 +1285,8 @@ function Options:onPanelToggle(key, on)
         self:applyShift(on)
     elseif key == "coins" then
         self:applyCoins(on)
+    elseif key == "reagentsTooltip" then
+        self:applyReagentsTooltip(on)
     elseif key ~= nil then
         self:applyLine(key, on)
     end

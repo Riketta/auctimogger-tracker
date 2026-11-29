@@ -52,6 +52,7 @@ A.Core.TooltipLines = TooltipLines
 ---@field collapsed boolean the owner tooltip is collapsed: the three basics only
 ---@field shift boolean Shift is held and the settings allow the detail level
 ---@field settings AmdbSettings the live settings: which optional lines are on
+---@field extraRows AmdbTipRow[]|nil a contributor's rows (SPEC 7.12): after Crafting, before the detail footer; never for a collapsed owner
 
 --- One row of the attached frame (SPEC 7.6).
 ---@class AmdbTipRow
@@ -349,6 +350,22 @@ local function addOtherMarkets(record, context, rows)
     end
 end
 
+--- The rows a contributor built (SPEC 7.12): after the craft line at the
+--- standard level, before the footer under Shift; nothing when there are
+--- none. A collapsed owner never gets here: its level is the three basics
+--- and nothing else.
+---@param rows AmdbTipRow[] appended to
+---@param context AmdbTipContext
+local function appendExtra(rows, context)
+    local extra = context.extraRows
+    if extra == nil then
+        return
+    end
+    for index = 1, #extra do
+        rows[#rows + 1] = extra[index]
+    end
+end
+
 --- The standard level: the basics, then every optional line that is on and
 --- has its data, in display order.
 ---@param record AmdbRecord
@@ -378,6 +395,10 @@ local function standardRows(record, context)
     optional("low", lowRow)
     optional("sparkline", sparklineRow)
     optional("craft", craftRow)
+    -- A contributor's rows stand right after the craft line: the reagents are
+    -- the p05 reading of what Crafting prices, and the deal and the other
+    -- markets are the item's own, not the recipe's.
+    appendExtra(rows, context)
     optional("deal", dealRow)
     if Settings.isLineOn(settings, "markets") then
         addOtherMarkets(record, context, rows)
@@ -494,6 +515,9 @@ local function detailRows(record, context)
             }
         end
     end
+
+    -- A contributor's rows sit between the evidence and the footer.
+    appendExtra(rows, context)
 
     local id = context.itemID or context.speciesID
     if id ~= nil then

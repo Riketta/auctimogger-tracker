@@ -70,6 +70,10 @@ local OPTIONAL = {
     "Settings",
     "MenuUtil",
     "GetMoneyString",
+    "C_Item",
+    "C_TooltipInfo",
+    "C_Timer",
+    "USE_COLON",
 }
 
 local STUBS = { "CreateFrame", "GameTooltip", "UIParent", "time", "SlashCmdList", "SLASH_AMDB1", "SLASH_AMDB2" }
@@ -304,7 +308,7 @@ describe("the /amdb command", function()
         it("lists the commands of SPEC 7.7 for a bare /amdb and for help", function()
             local bare = run("")
             local help = run("help")
-            assert.equals(11, #bare)
+            assert.equals(13, #bare)
             assert.same(help, bare)
             assert.equals("/amdb on|off - the tooltip's master switch", bare[1])
             assert.equals("/amdb status - markets, primary market, switch, preset", bare[2])
@@ -312,7 +316,11 @@ describe("the /amdb command", function()
             assert.equals("/amdb basic|standard - every optional line off / on", bare[6])
             assert.equals("/amdb shift on|off - Shift shows the detail level", bare[8])
             assert.equals("/amdb coins on|off - prices as coin icons instead of text", bare[9])
-            assert.equals("/amdb decode <item> - every decoded field of the item", bare[10])
+            assert.equals(
+                "/amdb reagents on|off · reagents tooltip on|off - the line; the recipe-tooltip parser alone",
+                bare[11]
+            )
+            assert.equals("/amdb decode <item> - every decoded field of the item", bare[12])
         end)
 
         it("names every optional line in the help, from the settings module", function()
@@ -325,8 +333,8 @@ describe("the /amdb command", function()
         it("answers an unknown command with a warning and the list", function()
             local answer = run("frobnicate")
             assert.equals(WARN .. "unknown command \"frobnicate\"" .. RESET, answer[1])
-            assert.equals(12, #answer)
-            assert.equals("/amdb help - this list", answer[12])
+            assert.equals(14, #answer)
+            assert.equals("/amdb help - this list", answer[14])
         end)
 
         it("drops color codes and control characters from what it echoes", function()
@@ -578,8 +586,8 @@ describe("the /amdb command", function()
             assert.equals("  sold" .. GOOD .. "  on" .. RESET, answer[3])
             assert.equals("  p05" .. GOOD .. "  on" .. RESET, answer[2])
             assert.equals("  listed" .. GOOD .. "  on" .. RESET, answer[5])
-            assert.equals("  markets" .. GOOD .. "  on" .. RESET, answer[10])
-            assert.equals(11, #answer)
+            assert.equals("  markets" .. GOOD .. "  on" .. RESET, answer[11])
+            assert.equals(12, #answer)
         end)
 
         it("switches one line, and writes it back at once", function()
@@ -752,6 +760,79 @@ describe("the /amdb command", function()
             run("off")
             assert.is_true(options.settings.coins)
             assert.equals("<1250|false|false|true>", A.Core.Format.money(1250))
+        end)
+    end)
+
+    ---------------------------------------------------------------- reagents
+
+    describe("reagents (SPEC 7.12.8)", function()
+        it("prints the two switches and the primary market's names and recipes", function()
+            -- The golden carrier ships four names and two recipes (SPEC 5.11).
+            assert.same({
+                TITLE
+                    .. " reagents line "
+                    .. GOOD
+                    .. "on"
+                    .. RESET
+                    .. " · recipe tooltip parse "
+                    .. GOOD
+                    .. "on"
+                    .. RESET
+                    .. " · "
+                    .. TARGET
+                    .. " · 4 names · 2 recipes",
+            }, run("reagents"))
+            assert.equals(0, persisted)
+        end)
+
+        it("names the client's item index when the composition root handed one over", function()
+            options.reagentsIndex = {
+                size = function()
+                    return 7
+                end,
+            }
+            assert.is_true(mentions(run("reagents"), " · client item index 7"))
+            options.reagentsIndex = nil
+            assert.is_false(mentions(run("reagents"), "client item index"))
+        end)
+
+        it("switches the line like any optional line, and writes it back at once", function()
+            assert.same({ TITLE .. " reagents line off" }, run("reagents off"))
+            assert.is_false(options.settings.lines.reagents)
+            assert.equals(1, persisted)
+            assert.same({ TITLE .. " reagents line on" }, run("reagents on"))
+            assert.is_true(options.settings.lines.reagents)
+            -- The parser switch is untouched by the line.
+            assert.is_true(options.settings.reagentsTooltip)
+        end)
+
+        it("switches the recipe-tooltip parser alone, and writes it back at once", function()
+            assert.same({ TITLE .. " recipe tooltip parse off" }, run("reagents tooltip off"))
+            assert.is_false(options.settings.reagentsTooltip)
+            assert.equals(1, persisted)
+            assert.same({ TITLE .. " recipe tooltip parse on" }, run("reagents tooltip on"))
+            assert.is_true(options.settings.reagentsTooltip)
+            -- The line is untouched by the parser switch.
+            assert.is_true(options.settings.lines.reagents)
+        end)
+
+        it("asks how to write the switch", function()
+            assert.same(
+                { WARN .. "usage: /amdb reagents [on|off] | reagents tooltip on|off" .. RESET },
+                run("reagents maybe")
+            )
+            assert.same(
+                { WARN .. "usage: /amdb reagents [on|off] | reagents tooltip on|off" .. RESET },
+                run("reagents tooltip maybe")
+            )
+            assert.equals(0, persisted)
+        end)
+
+        it("says there is no market to count, in bad", function()
+            withoutFeed()
+            local answer = run("reagents")
+            assert.is_true(mentions(answer, BAD .. NO_DATA .. RESET))
+            assert.is_false(mentions(answer, "names"))
         end)
     end)
 

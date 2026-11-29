@@ -27,7 +27,7 @@ local Settings = A.Core.Settings
 ---@class AmdbPanelRow
 ---@field kind AmdbPanelRowKind
 ---@field height number pixels the row takes in the frame
----@field key string|nil check: "enabled", "shiftDetail", "coins" or an optional line's key
+---@field key string|nil check: "enabled", "shiftDetail", "coins", "reagentsTooltip" or an optional line's key
 ---@field text string|nil check, buttons and market: the label; header: the title; status: the line
 ---@field on boolean|nil check: whether the box is checked
 ---@field help string|nil check and market: hover help
@@ -70,6 +70,9 @@ local SHIFT_HELP = "While Shift is held, a tooltip shows sold medians and spans 
 local COINS_TEXT = "Coin icons for prices"
 local COINS_HELP =
     "Prices as the client's own gold, silver and copper icons instead of text, in tooltips and chat. Needs a client with GetMoneyString."
+local REAGENTS_TOOLTIP_TEXT = "Parse recipe tooltips"
+local REAGENTS_TOOLTIP_HELP =
+    "Read the reagents a recipe item's own tooltip lists (Pattern: ..., Recipe: ...) and price them. Off, only the tracker's recipe book answers."
 
 -- The preset row and the two headers.
 local PRESET_TEXT = "Preset"
@@ -90,6 +93,7 @@ local LINE_TEXT = {
     low = "30-day low",
     sparkline = "30-day chart",
     craft = "Crafting",
+    reagents = "Reagents",
     deal = "Deal",
     markets = "Other markets",
 }
@@ -103,6 +107,7 @@ local LINE_HELP = {
     low = "The lowest buyout of the last 30 days, and how many of those days were higher.",
     sparkline = "A bar a day: the lowest ask of each of the last 30 days.",
     craft = "What the reagents cost, and the profit of crafting and selling the item.",
+    reagents = "A recipe's reagents, each at its latest p05, and what the craft makes; the full list on Shift.",
     deal = "The tracker's deal rank: how far under its value the item is listed.",
     markets = "One line per other loaded market, with that market's price.",
 }
@@ -148,6 +153,15 @@ local function check(key, text, on, help)
     return { kind = "check", height = PanelRows.ROW_HEIGHT, key = key, text = text, on = on, help = help }
 end
 
+--- Whether a setting is literally switched on: the panel reads `shiftDetail`,
+--- `coins` and `reagentsTooltip` the way the adapters do.
+---@param settings any
+---@param key string
+---@return boolean on
+local function literallyOn(settings, key)
+    return type(settings) == "table" and settings[key] == true
+end
+
 --- A title row.
 ---@param text string
 ---@return AmdbPanelRow row
@@ -156,9 +170,9 @@ local function header(text)
 end
 
 --- The model of the panel, in display order: the master switch, the presets,
---- the optional lines with Shift detail and the coin icons under one title, the
---- primary market under another, and the status line last. A fresh table on
---- every call, so the caller owns it.
+--- the optional lines with Shift detail, the coin icons and the recipe-tooltip
+--- parser under one title, the primary market under another, and the status
+--- line last. A fresh table on every call, so the caller owns it.
 ---@param context AmdbPanelContext
 ---@return AmdbPanelRow[] rows
 function PanelRows.build(context)
@@ -183,11 +197,12 @@ function PanelRows.build(context)
         local key = Settings.LINE_KEYS[index]
         rows[#rows + 1] = check(key, LINE_TEXT[key] or key, Settings.isLineOn(settings, key), LINE_HELP[key])
     end
-    -- Shift detail and the coin icons are off unless literally switched on, as
-    -- the adapters read them.
-    local settingsTable = type(settings) == "table" and settings or {}
-    rows[#rows + 1] = check("shiftDetail", SHIFT_TEXT, settingsTable.shiftDetail == true, SHIFT_HELP)
-    rows[#rows + 1] = check("coins", COINS_TEXT, settingsTable.coins == true, COINS_HELP)
+    -- Shift detail, the coin icons and the recipe-tooltip parser are off
+    -- unless literally switched on, as the adapters read them.
+    rows[#rows + 1] = check("shiftDetail", SHIFT_TEXT, literallyOn(settings, "shiftDetail"), SHIFT_HELP)
+    rows[#rows + 1] = check("coins", COINS_TEXT, literallyOn(settings, "coins"), COINS_HELP)
+    rows[#rows + 1] =
+        check("reagentsTooltip", REAGENTS_TOOLTIP_TEXT, literallyOn(settings, "reagentsTooltip"), REAGENTS_TOOLTIP_HELP)
 
     rows[#rows + 1] = header(MARKET_TITLE)
     rows[#rows + 1] = {

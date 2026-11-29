@@ -103,6 +103,30 @@ local function mentions(text, part)
     return text:find(part, 1, true) ~= nil
 end
 
+--- The keys of a table, sorted.
+---@param values table
+---@return any[] keys
+local function sortedKeys(values)
+    local keys = {}
+    for key in pairs(values) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    return keys
+end
+
+--- The string values of a table, sorted.
+---@param values table
+---@return string[] list
+local function sortedValues(values)
+    local list = {}
+    for _, value in pairs(values) do
+        list[#list + 1] = value
+    end
+    table.sort(list)
+    return list
+end
+
 --- The text of a report, asserted to exist first.
 ---@param A table the namespace
 ---@param index integer|nil 1-based, default 1
@@ -236,6 +260,9 @@ describe("market_files: BeginMarket and EndMarket", function()
         assert.same({}, builder.items)
         assert.same({}, builder.commodities)
         assert.same({}, builder.pets)
+        -- The two sections of SPEC 5.12 and 5.13 travel the same way.
+        assert.same({}, builder.names)
+        assert.same({}, builder.recipes)
         assert.not_equals(builder.items, builder.commodities)
         assert.not_equals(builder.commodities, builder.pets)
         -- The header reaches the store untouched, and the tables reach it through the commit.
@@ -243,10 +270,27 @@ describe("market_files: BeginMarket and EndMarket", function()
         builder.items[25] = captured.items[25]
         builder.commodities[194784] = captured.commodities[194784]
         builder.pets[2546] = captured.pets[2546]
+        -- The golden carrier's guard lines gave the captured builder its
+        -- section tables, as they would an addon built before the sections.
+        assert.is_table(captured.names)
+        assert.is_table(captured.recipes)
+        for id, name in pairs(captured.names) do
+            builder.names[id] = name
+        end
+        for id, line in pairs(captured.recipes) do
+            builder.recipes[id] = line
+        end
         local market = A.EndMarket()
         assert.is_not_nil(market)
         assert.equals(3, market:count())
         assert.equals(58, A.store:record(25, "item").spans.d1.n)
+        -- Four names, two recipes: the fixture's sections (SPEC 5.11).
+        assert.same(
+            { "Gnomish \"Universal\" Remote\226\132\162", "Hardened Stone", "Shimmerlight Dust", "Vanish" },
+            sortedValues(market.names)
+        )
+        assert.same({ 25, 191460 }, sortedKeys(market.recipes))
+        assert.same({ makes = 5, reagents = { { item = 117, qty = 2 } } }, market.recipes[25])
         assert.equals(0, #A.reports)
     end)
 

@@ -15,8 +15,12 @@ local OPTIONAL_GLOBALS = {
     "MenuUtil",
     "GetMoneyString",
     "print",
+    "C_Item",
+    "C_TooltipInfo",
+    "C_Timer",
+    "USE_COLON",
 }
-local OPTIONAL_EVENTS = { "MODIFIER_STATE_CHANGED", "PLAYER_LOGOUT" }
+local OPTIONAL_EVENTS = { "MODIFIER_STATE_CHANGED", "PLAYER_LOGOUT", "GET_ITEM_INFO_RECEIVED" }
 local AUTHORED = { "SLASH_AMDB1", "SLASH_AMDB2", "AuctiMoggerDatabase", "AuctiMoggerDatabaseTip" }
 local TIERS = { "requiredGlobals", "requiredEvents", "optionalGlobals", "optionalEvents", "authored" }
 
@@ -184,6 +188,11 @@ describe("compat: fallbacks", function()
         assert.is_not_nil(fallbacks.Settings:find("slash command", 1, true))
         assert.is_not_nil(fallbacks.MenuUtil:find("next market", 1, true))
         assert.is_not_nil(fallbacks.GetMoneyString:find("prices stay in text", 1, true))
+        -- The reagents subsystem's surfaces (SPEC 7.12.6).
+        assert.is_not_nil(fallbacks.C_Item:find("feed's names", 1, true))
+        assert.is_not_nil(fallbacks.C_TooltipInfo:find("processor path", 1, true))
+        assert.is_not_nil(fallbacks.C_Timer:find("not warmed", 1, true))
+        assert.is_not_nil(fallbacks.USE_COLON:find("Use:", 1, true))
         -- A required or authored surface has no fallback to document.
         assert.is_nil(fallbacks.CreateFrame)
         assert.is_nil(fallbacks.AuctiMoggerDatabase)

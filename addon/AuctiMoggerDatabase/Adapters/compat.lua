@@ -60,8 +60,12 @@ Compat.optionalGlobals = {
     "MenuUtil",
     "GetMoneyString",
     "print",
+    "C_Item",
+    "C_TooltipInfo",
+    "C_Timer",
+    "USE_COLON",
 }
-Compat.optionalEvents = { "MODIFIER_STATE_CHANGED", "PLAYER_LOGOUT" }
+Compat.optionalEvents = { "MODIFIER_STATE_CHANGED", "PLAYER_LOGOUT", "GET_ITEM_INFO_RECEIVED" }
 
 Compat.authored = { "SLASH_AMDB1", "SLASH_AMDB2", "AuctiMoggerDatabase", "AuctiMoggerDatabaseTip" }
 
@@ -75,8 +79,13 @@ Compat.fallbacks = {
     MenuUtil = "the primary-market picker of the options panel moves to the next market on each click instead of opening a menu",
     GetMoneyString = "prices stay in text: /amdb coins on refuses and says so, and the panel's box stays off",
     print = "no chat output; reports still reach /amdb status",
+    C_Item = "reagents resolve from the feed's names alone: the client's item cache is not read (SPEC 7.12.6)",
+    C_TooltipInfo = "the reagent block reads a recipe tooltip's lines on the processor path only",
+    C_Timer = "the client's item cache is not warmed in the background: reagents resolve from the feed's names alone",
+    USE_COLON = "the recipe tooltip's trigger line is matched by its English spelling, Use:",
     MODIFIER_STATE_CHANGED = "Shift is read when a tooltip is built: a held or released Shift shows on the next tooltip only",
     PLAYER_LOGOUT = "settings are written back as soon as they change, so nothing is left for the logout to save",
+    GET_ITEM_INFO_RECEIVED = "a name the client loads late is indexed on the warm-up's next pass, not at once",
 }
 
 -- The same arrays, not copies: the two views cannot drift apart.

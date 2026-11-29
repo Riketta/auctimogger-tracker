@@ -13,7 +13,10 @@ A.Core = A.Core or {}
 --
 -- Everything a carrier hands over is untrusted. A bad header rejects the
 -- market and remembers why; a bad record is dropped and counted while the
--- market stays. Nothing in this file throws on carrier data.
+-- market stays. Nothing in this file throws on carrier data. The two sections
+-- after the records (SPEC 5.12, 5.13: display names and the recipe book) are
+-- kept as plain data beside the packed strings, their bad entries dropped the
+-- same way.
 
 ---@class AmdbMarketModule
 ---@field FEED_VERSION integer the only carrier version this addon reads
@@ -62,13 +65,27 @@ local Record = A.Core.Record
 ---@field items table<integer, string> itemID -> packed record
 ---@field commodities table<integer, string> itemID -> packed record
 ---@field pets table<integer, string> speciesID -> packed record
+---@field names table<integer, string> itemID -> display name (SPEC 5.12)
+---@field recipes table<integer, string> craftedItemID -> `reagent:qty,...` text (SPEC 5.13)
 
---- The packed strings a market kept, per record table. Internal: read records
---- through the lookup methods, which decode a fresh table every time.
+--- One line of the `recipes` section as the store keeps it (SPEC 5.13).
+---@class AmdbRecipeLine
+---@field makes integer units one make yields; 1 unless the line said otherwise
+---@field reagents AmdbRecipeReagent[] in book order
+
+---@class AmdbRecipeReagent
+---@field item integer the reagent's item id
+---@field qty integer units per make
+
+--- The packed strings a market kept, per record table, and its two sections.
+--- Internal: read records through the lookup methods, which decode a fresh
+--- table every time; the sections are plain data.
 ---@class AmdbMarketRaw
 ---@field items table<integer, string>
 ---@field commodities table<integer, string>
 ---@field pets table<integer, string>
+---@field names table<integer, string> itemID -> display name; empty without the section
+---@field recipes table<integer, AmdbRecipeLine> craftedItemID -> parsed line; empty without the section
 
 ---@class AmdbMarket
 ---@field slot integer position in load order among every commit, 1-based
@@ -76,6 +93,9 @@ local Record = A.Core.Record
 ---@field meta AmdbMarketMeta validated header copy
 ---@field generatedAt integer
 ---@field dropped integer records dropped at commit (malformed entry or undecodable)
+---@field droppedSections integer names and recipes entries dropped at commit
+---@field names table<integer, string> display name per item id (SPEC 5.12)
+---@field recipes table<integer, AmdbRecipeLine> the recipe book per crafted item (SPEC 5.13)
 ---@field raw AmdbMarketRaw kept packed strings (internal)
 local LoadedMarket = {}
 LoadedMarket.__index = LoadedMarket
@@ -306,6 +326,82 @@ local function collect(source, target)
     return dropped
 end
 
+--- Copies the well-formed names of a carrier's `names` section (SPEC 5.12): a
+--- positive integer key and a non-empty string with no control character.
+---@param source any the table the carrier filled, or whatever it replaced it with
+---@param target table<integer, string> the market's kept names
+---@return integer dropped
+local function collectNames(source, target)
+    local dropped = 0
+    if type(source) ~= "table" then
+        return dropped
+    end
+    for id, name in pairs(source) do
+        if not isPositiveInteger(id) or not isNonEmptyString(name) or name:find("%c") ~= nil then
+            dropped = dropped + 1
+        else
+            target[id] = name
+        end
+    end
+    return dropped
+end
+
+--- Parses one `recipes` line (SPEC 5.13): `reagent:qty` pairs joined by
+--- commas, then `*makes` when a make yields more than one. Nil for anything
+--- else: a non-positive id or quantity, a reagent twice, an empty pair, a
+--- recipe without reagents.
+---@param text any
+---@return AmdbRecipeLine|nil
+local function parseRecipe(text)
+    if type(text) ~= "string" or #text == 0 then
+        return nil
+    end
+    local body, makes = text:match("^(.-)%*(%d+)$")
+    if body == nil then
+        body, makes = text, 1
+    else
+        makes = tonumber(makes)
+        if makes == nil or makes < 1 then
+            return nil
+        end
+    end
+    if body == "" or body:sub(1, 1) == "," or body:sub(-1) == "," or body:find(",,", 1, true) ~= nil then
+        return nil
+    end
+    local reagents, seen = {}, {}
+    for piece in body:gmatch("[^,]+") do
+        local item, qty = piece:match("^(%d+):(%d+)$")
+        item, qty = tonumber(item), tonumber(qty)
+        if item == nil or item < 1 or qty == nil or qty < 1 or seen[item] then
+            return nil
+        end
+        seen[item] = true
+        reagents[#reagents + 1] = { item = item, qty = qty }
+    end
+    return { makes = makes, reagents = reagents }
+end
+
+--- Copies the well-formed entries of a carrier's `recipes` section (SPEC 5.13),
+--- each parsed.
+---@param source any the table the carrier filled, or whatever it replaced it with
+---@param target table<integer, AmdbRecipeLine> the market's kept recipes
+---@return integer dropped
+local function collectRecipes(source, target)
+    local dropped = 0
+    if type(source) ~= "table" then
+        return dropped
+    end
+    for id, text in pairs(source) do
+        local recipe = isPositiveInteger(id) and parseRecipe(text) or nil
+        if recipe == nil then
+            dropped = dropped + 1
+        else
+            target[id] = recipe
+        end
+    end
+    return dropped
+end
+
 ---@param values table<integer, string>
 ---@return integer
 local function size(values)
@@ -355,7 +451,7 @@ end
 ---@return boolean replaced true when an unclosed builder was discarded
 function Store:begin(meta)
     local replaced = self.builder ~= nil
-    local builder = { meta = meta, items = {}, commodities = {}, pets = {} }
+    local builder = { meta = meta, items = {}, commodities = {}, pets = {}, names = {}, recipes = {} }
     self.builder = builder
     return builder, replaced
 end
@@ -386,10 +482,15 @@ function Store:commit(now)
         return nil, { subject(target) .. " rejected: " .. reason }
     end
 
-    local raw = { items = {}, commodities = {}, pets = {} }
+    local raw = { items = {}, commodities = {}, pets = {}, names = {}, recipes = {} }
     local dropped = collect(builder.items, raw.items)
         + collect(builder.commodities, raw.commodities)
         + collect(builder.pets, raw.pets)
+    -- The two sections after the records (SPEC 5.12, 5.13): a malformed entry
+    -- is dropped and counted apart from the records, the rest still loads.
+    local namesDropped = collectNames(builder.names, raw.names)
+    local recipesDropped = collectRecipes(builder.recipes, raw.recipes)
+    local droppedSections = namesDropped + recipesDropped
 
     local market = setmetatable({
         slot = slot,
@@ -397,6 +498,9 @@ function Store:commit(now)
         meta = meta,
         generatedAt = meta.generatedAt,
         dropped = dropped,
+        droppedSections = droppedSections,
+        names = raw.names,
+        recipes = raw.recipes,
         raw = raw,
     }, LoadedMarket)
 
@@ -414,6 +518,14 @@ function Store:commit(now)
     self.byTarget[market.target] = market
     if dropped > 0 then
         reports[#reports + 1] = subject(market.target) .. ": " .. dropped .. " record(s) dropped (undecodable)"
+    end
+    if droppedSections > 0 then
+        reports[#reports + 1] = subject(market.target)
+            .. ": "
+            .. namesDropped
+            .. " name(s), "
+            .. recipesDropped
+            .. " recipe(s) dropped (malformed sections)"
     end
     self:fireUpdate()
     return market, reports

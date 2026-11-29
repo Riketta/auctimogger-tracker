@@ -809,11 +809,19 @@ end)
 
 describe("each toggle", function()
     it("covers every line key of the settings module, in its order", function()
+        -- The `reagents` line is a contributor's (SPEC 7.12): the builder never
+        -- draws it, so its toggle is pinned in tooltip_reagents_spec instead.
+        local expected = {}
+        for index = 1, #Settings.LINE_KEYS do
+            if Settings.LINE_KEYS[index] ~= "reagents" then
+                expected[#expected + 1] = Settings.LINE_KEYS[index]
+            end
+        end
         local keys = {}
         for index = 1, #TOGGLES do
             keys[index] = TOGGLES[index].key
         end
-        assert.same(Settings.LINE_KEYS, keys)
+        assert.same(expected, keys)
     end)
 
     for _, toggle in ipairs(TOGGLES) do
@@ -971,5 +979,55 @@ describe("a collapsed owner tooltip", function()
     it("stays at the basics with Shift held", function()
         local rows = TooltipLines.build(example(), context({ others = others(), collapsed = true, shift = true }))
         assert.same(BASICS, texts(rows))
+    end)
+end)
+
+-------------------------------------------------------- a contributor's rows
+
+-- The seam of SPEC 7.12: rows a contributor built ride in the context and the
+-- builder places them after its craft line at the standard level (before Deal
+-- and the other markets), before the detail footer under Shift, never for a
+-- collapsed owner. What builds them is the reagents subsystem's own spec.
+describe("extra rows", function()
+    local EXTRA = { { left = "Reagents", right = "x" }, { left = "Crafts", right = "y" } }
+    local CRAFT = 11 -- the Crafting line of the standard sample; Deal follows
+
+    it("places them after the standard level's Crafting line, before Deal and the other markets", function()
+        local rows = TooltipLines.build(example(), context({ others = others(), extraRows = EXTRA }))
+        assert.equals(#STANDARD + 2, #rows)
+        assert.equals("Crafting |", text(rows[CRAFT]):sub(1, 10))
+        assert.same({ STANDARD[CRAFT], "Reagents | x", "Crafts | y", STANDARD[CRAFT + 1], STANDARD[#STANDARD] }, {
+            text(rows[CRAFT]),
+            text(rows[CRAFT + 1]),
+            text(rows[CRAFT + 2]),
+            text(rows[CRAFT + 3]),
+            text(rows[#rows]),
+        })
+    end)
+
+    it("stand where the craft line would when the record has none, still before Deal", function()
+        local record = example()
+        record.craft = nil
+        local rows = TooltipLines.build(record, context({ others = others(), extraRows = EXTRA }))
+        assert.equals(#STANDARD + 1, #rows)
+        assert.same(
+            { STANDARD[CRAFT - 1], "Reagents | x", "Crafts | y", STANDARD[CRAFT + 1] },
+            { text(rows[CRAFT - 1]), text(rows[CRAFT]), text(rows[CRAFT + 1]), text(rows[CRAFT + 2]) }
+        )
+    end)
+
+    it("places them before the detail footer under Shift", function()
+        local rows = TooltipLines.build(example(), context({ others = others(), shift = true, extraRows = EXTRA }))
+        assert.equals(#DETAIL + 2, #rows)
+        assert.same(
+            { "Reagents | x", "Crafts | y", DETAIL[#DETAIL] },
+            { text(rows[#DETAIL]), text(rows[#DETAIL + 1]), text(rows[#DETAIL + 2]) }
+        )
+    end)
+
+    it("renders none for a collapsed owner, and nothing for an empty list", function()
+        local rows = TooltipLines.build(example(), context({ others = others(), collapsed = true, extraRows = EXTRA }))
+        assert.same(BASICS, texts(rows))
+        assert.same(STANDARD, texts(TooltipLines.build(example(), context({ others = others(), extraRows = {} }))))
     end)
 end)
