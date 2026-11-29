@@ -129,7 +129,7 @@ With the standard preset and every optional line on, the panel reads:
  30-day low                 350g  · 80% of days higher
  30 days                    [ sparkline: 30 bars, lowest daily ask ]
  Crafting                   2100g → +1900g  (exp. +684g)
- Reagents                   1890g  (p05 cost · 4 reagents · output 402g 10s)
+ Reagents                   310g → +92g 10s  +30%  (p05 cost · 4 reagents · output 402g 10s)
  Deal                       #12 · 38% under value · score 0.71
  forever-eu-pvp-horde       442g 31s  +10%
  forever-eu-pvp-blackwater  382g  -5%
@@ -152,7 +152,7 @@ client reports as collapsed shows the three bold lines only.
 | 30-day low | The lowest ask of the previous 30 days, and on how many of those days the lowest ask was higher than today's floor. |
 | 30 days | The lowest daily ask of the previous 30 days, oldest first. |
 | Crafting | What one make costs in reagents, the profit at the market value after the auction house cut, and that profit times the sale rate. Losses in red. |
-| Reagents | The same make's reagents, each at its **latest p05** — the sniping level, as `Live p05` above — summed, with how many reagents are priced and the crafted item's market value. Shown on a recipe item and on an item the tracker's recipe book crafts; see [Reagents](#reagents). |
+| Reagents | The same make's reagents, each at its **latest p05** — the sniping level, as `Live p05` above — summed; then, once every reagent is priced, the profit of selling the output at its market value, as an amount and as the percent returned on the cost. Shown on a recipe item and on an item the tracker's recipe book crafts; see [Reagents](#reagents). |
 | Deal | For a live deal: its rank among the category's deals, how far under the market value it is, and its score. |
 | Other markets | One line per other loaded market that has the item: its market value and the difference against the primary's. |
 
@@ -202,21 +202,29 @@ span's. The sum is labelled a **p05 cost** on purpose — what one make would
 cost if every unit filled at the 5th percentile. That is the sniping level,
 not the `Crafting` line's cost, which prices each reagent at its 7-day value
 or, where the book crafts it, at whichever of that and its craft cost is
-lower. A reagent the market never priced keeps its name with a dim `—`; the
-summary says `N of M reagents`, or `unpriced` when nothing is priced. Hold
-**Shift** for one line per reagent:
+lower. Once every reagent is priced and the output's value is known, the
+**profit** follows the sum — the output's market value less the p05 cost,
+as an amount and as the percent returned on the cost (`+92g 10s  +30%`: the
+reagents cost 310g, the output sells for 402g 10s). It is before the auction
+house's cut, which the addon cannot know, where the `Crafting` line's profit
+is after it. A loss reads in red. A reagent the market never priced keeps
+its name with a dim `—`; the summary then says `N of M reagents` and no
+profit is guessed over part of a cost — or `unpriced` when nothing is
+priced. Hold **Shift** for one line per reagent:
 
 ```
- Reagents (p05)             12g 34s
+ Reagents (p05)             12g 54s
    Bolt of Runecloth  ×7     7g
    Ironweb Spider Silk ×2   3g 20s
    Rugged Leather  ×4        2g 14s
-   Rune Thread               —
- Crafts                     Runecloth Shoulders  2g 50s
+   Rune Thread               20s
+ Profit                     +7g 46s  +59%
+ Crafts                     Runecloth Shoulders  20g
 ```
 
 `Crafts` names a recipe item's output with its market value; `×qty` is left
-out for a single unit.
+out for a single unit. A recipe that yields more than one shows `×N` after
+the output and counts it in the profit.
 
 The line is one of the optional lines: `/amdb reagents on|off`, the panel's
 `Reagents` box, the presets and `/amdb lines` all reach it. The tooltip

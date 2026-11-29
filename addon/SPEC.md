@@ -1346,7 +1346,7 @@ spec pins each line for line.
 | Crafting | `craft` on, `craft` present | `money(cost) → ±money(profit)` + dim `(exp. ±money(expectedProfit))`; losses in bad. |
 | Deal | `deal` on, `deal` present | good `#rank · N% under value · score x.xx`. |
 | Other markets | `markets` on | One line per other loaded market that has the item in the same pool: its target id as a muted label; `money(reference)` and, against the primary's reference, a signed percent. |
-| Reagents | `reagents` on, a contributor answered (§7.12) | `money(Σ qty × p05)` over the priced reagents + dim `(p05 cost · N reagents · output money(reference))`; `N of M reagents` when some reagent has no price; the `output` part only when the crafted item's reference is known. It sits after `Crafting`. |
+| Reagents | `reagents` on, a contributor answered (§7.12) | `money(Σ qty × p05)` over the priced reagents + dim `(p05 cost · N reagents · output money(reference))`; `N of M reagents` when some reagent has no price; the `output` part only when the crafted item's reference is known. Over a fully priced recipe with a known output, ` → ±money(profit)  ±N%` (the return on the cost) comes between, before the auction house's cut (§7.12.7). It sits after `Crafting`. |
 
 Shift-held detail replaces the optional lines with:
 
@@ -1645,7 +1645,7 @@ Shapes:
 ---@class AmdbReagentSet
 ---@field recipe AmdbRecipe
 ---@field prices table<integer, integer>  item id -> latest p05, the priced reagents only
----@field outputReference integer|nil     the crafted item's reference value, when known
+---@field outputReference integer|nil     the crafted item's reference value per unit, when known
 ```
 
 #### 7.12.3 The service
@@ -1754,29 +1754,40 @@ without `C_Item` gets an index that resolves nothing and starts nothing.
 Standard level, after the `Crafting` line:
 
 ```
- Reagents                   12g 34s  (p05 cost · 4 reagents · output 2g 50s)
+ Reagents                   12g 54s → +7g 46s  +59%  (p05 cost · 4 reagents · output 20g)
 ```
 
 `money(Σ qty × p05)` over the priced reagents; the dim part reads `N of M
 reagents` when some are unpriced; `output money(reference)` only when the
-crafted item's reference is known.
+crafted item's reference is known, ` ×N` after it when one make yields more
+than one. Once every reagent is priced and the output is known, the profit
+follows the sum in the `Crafting` line's manner: ` → ±money(profit)  ±N%`,
+where `profit = makes × reference − Σ qty × p05` and the percent is the
+return on the cost (`profit ÷ Σ qty × p05`, as the tracker's `/crafts` counts
+its ROI; left out over a cost of zero). A loss reads in bad, a gain plain. It
+is before the auction house's cut — the `Crafting` line's profit is after it,
+and the addon does not know the tracker's `crafts.ah_cut_percent`. A profit
+is never written over part of a cost: an unpriced reagent leaves the arrow
+out.
 
 Shift detail, after the span rows and before the footer:
 
 ```
- Reagents (p05)             12g 34s
+ Reagents (p05)             12g 54s
    Bolt of Runecloth  ×7     7g
    Ironweb Spider Silk ×2   3g 20s
    Rugged Leather  ×4        2g 14s
-   Rune Thread               —
- Crafts                     Runecloth Shoulders  2g 50s
+   Rune Thread               20s
+ Profit                     +7g 46s  +59%
+ Crafts                     Runecloth Shoulders  20g
 ```
 
 The recipe of Appendix A, prices illustrative. One line per reagent, two
 spaces in, `name  ×qty` (`×qty` left out for one), right the latest p05 or
-dim `—`. `Crafts` only for a recipe item whose output resolved. `makes`
-scales nothing in the text: the cost is per make, as the `Crafting` line's
-is. A collapsed owner renders neither level.
+dim `—`. `Profit` — the amount and the percent of the standard line — under
+the reagent lines, on the same terms; `Crafts` only for a recipe item whose
+output resolved, ` ×N` after its name when one make yields more than one. A
+collapsed owner renders neither level.
 
 #### 7.12.8 Settings and command
 
@@ -2082,8 +2093,11 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   and asked again; the price chain through the injected `prices`; `rows`
   nil with the line off; `chain` answering the first id.
 - `reagents_rows`: the standard line and the Shift block of §7.12.7 line for
-  line; an unpriced reagent (`N of M`), a missing output, `makes` not
-  scaling the text, a collapsed context answering nothing.
+  line; an unpriced reagent (`N of M`), a missing output, `makes` scaling
+  the output and said as `×N`; the profit and its percent over a fully
+  priced recipe, a loss in bad, no percent over a cost of zero, no profit
+  over a part of the cost; the Shift block's `Profit` row under the reagent
+  lines; a collapsed context answering nothing.
 - `reagents_game`: the index built lazily over the market's ids through a
   fake `C_Item.GetItemInfo` shaped as the client documents it (positional,
   nothing for an item it does not hold, and no `GetItemInfoByID` at all),
@@ -2650,6 +2664,25 @@ first hover; a whole market takes about a minute at 40 ids a tick, items
 before commodities, so a recipe whose reagents are commodities may wait
 most of it).
 
+### Follow-up — the reagent profit
+
+**Status: implemented; not yet seen in game.** Asked for once the block
+showed: the profit as an amount and as a percent, at both levels.
+
+- The profit is `makes × reference − Σ qty × p05`, the output's value times
+  what one make yields less the p05 cost; the percent is the return on the
+  cost, as the tracker's `/crafts` counts its ROI. It shows only over a
+  fully priced recipe with a known output — never over part of a cost — and
+  the percent only over a cost above zero. Losses in bad, gains plain: the
+  `Crafting` line's manner, whose `cost → profit` shape the standard line now
+  shares (§7.12.7).
+- It is before the auction house's cut, which the addon cannot know; the
+  `Crafting` line's profit is after it. Said in the README and in §12.
+- `makes` scales the output, and says so: `output 20g ×5`, `Crafts … ×5`.
+  The tooltip source answers one per make (§13); the book's entries carry it.
+- Every §9 gate is green: `addon/scripts/ci_local.sh` and the tracker's
+  bundle drift tests.
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2671,6 +2704,7 @@ most of it).
 | A crafted item carries a `Use:` line of its own above the recipe's (a potion's effect): the first `Use:` taken, the reagent line read as the requirement under it. | The trigger is found by the layout first — `Use:`, reagent line, `Requires <profession> (<skill>)` — and by resolution only when no line reads as that requirement (§7.12.4); the potion of Appendix A is a fixture. |
 | The layout is one client's: a flavor or locale without the skill line, or a trigger two lines above a line ending in `(N)`. | Resolution is the fallback; a false anchor would show reagent names unpriced, which the Shift block makes visible at once; the parser has its own switch. |
 | `Σ qty × p05` reads like a cost but assumes every unit fills at the 5th percentile. | The sum is labelled `p05 cost`; the crafting cost stays the tracker's own `Crafting` line (decision 12). |
+| Two profits on one tooltip read against each other: the `Crafting` line's is after the auction house's cut and at 7-day values, the reagent profit before the cut and at p05. | The reagent profit stands next to its `p05 cost`, so its basis is named; the cut is not the addon's to know, and the README says so (§7.12.7). |
 | The `names` section grows every market by about 190 KB, loaded at every login. | One string per record, indexed once per market on first use; `[export].reagents = false` drops both sections. |
 | The in-game index can request thousands of items. | Throttled batches in the background, once per market per session, and only after the feed's names missed. |
 | The reagent block makes the attached frame tall. | The standard level keeps one line; the block is Shift-only and behind the `reagents` line key. |
@@ -2732,6 +2766,9 @@ most of it).
   seen on the auction house gets no tooltip, reagents included. Letting a
   contributor hold the frame up on its own would be a lifecycle change of
   §7.5.2, left for later.
+- A recipe read from a tooltip is valued at one unit per make — the text does
+  not say how many it yields — so its profit understates a multiple-output
+  recipe; the book's entries know `makes` and scale.
 - The recipe-tooltip parser is wired to the processor path's payload; on the
   script path it reads the lines through `C_TooltipInfo.GetHyperlink`, and
   without that namespace it sees no lines there.

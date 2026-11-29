@@ -375,11 +375,16 @@ describe("the reagents contributor", function()
         assert.is_not_nil(rightOf("Reagents"), "the reagent line")
         assert.is_true(plain(right):find("p05 cost · 1 reagent", 1, true) ~= nil, right)
         assert.is_true(plain(right):find("output ", 1, true) ~= nil, "item 25 has a reference value")
+        -- The one reagent is priced and the output known: the profit follows,
+        -- over five makes (the book's `*5`).
+        assert.is_true(plain(right):find(" → ", 1, true) ~= nil, "the profit after the cost")
+        assert.is_true(plain(right):find(" ×5)", 1, true) ~= nil, right)
         assert.same({}, said)
         shift = true
         tooltip:onModifier("LSHIFT")
-        assert.equals("Reagents (p05)", frame.lines[#frame.lines - 3][1])
-        assert.equals("  Hardened Stone  ×2", frame.lines[#frame.lines - 2][1])
+        assert.equals("Reagents (p05)", frame.lines[#frame.lines - 4][1])
+        assert.equals("  Hardened Stone  ×2", frame.lines[#frame.lines - 3][1])
+        assert.equals("Profit", frame.lines[#frame.lines - 2][1])
         assert.equals("Crafts", frame.lines[#frame.lines - 1][1])
         assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
     end)
