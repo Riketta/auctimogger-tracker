@@ -11,6 +11,7 @@ local OPTIONAL_GLOBALS = {
     "ItemRefTooltip",
     "issecretvalue",
     "IsShiftKeyDown",
+    "IsControlKeyDown",
     "Settings",
     "MenuUtil",
     "GetMoneyString",
@@ -188,6 +189,8 @@ describe("compat: fallbacks", function()
         assert.is_not_nil(fallbacks.Settings:find("slash command", 1, true))
         assert.is_not_nil(fallbacks.MenuUtil:find("next market", 1, true))
         assert.is_not_nil(fallbacks.GetMoneyString:find("prices stay in text", 1, true))
+        -- Ctrl hides the frame for as long as the key is held (SPEC 7.5.2).
+        assert.is_not_nil(fallbacks.IsControlKeyDown:find("stays up while the key is held", 1, true))
         -- The reagents subsystem's surfaces (SPEC 7.12.6).
         assert.is_not_nil(fallbacks.C_Item:find("feed's names", 1, true))
         assert.is_not_nil(fallbacks.C_TooltipInfo:find("processor path", 1, true))

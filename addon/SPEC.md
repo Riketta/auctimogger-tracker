@@ -1130,7 +1130,7 @@ and a `fallbacks` table with one sentence per optional entry:
 |---|---|
 | Required globals | `CreateFrame`, `GameTooltip`, `UIParent`, `time`, `SlashCmdList` |
 | Required events | `ADDON_LOADED`, `PLAYER_LOGIN` |
-| Optional globals | `TooltipDataProcessor`, `Enum`, `ItemRefTooltip`, `issecretvalue`, `IsShiftKeyDown`, `Settings`, `MenuUtil`, `GetMoneyString`, `print` |
+| Optional globals | `TooltipDataProcessor`, `Enum`, `ItemRefTooltip`, `issecretvalue`, `IsShiftKeyDown`, `IsControlKeyDown`, `Settings`, `MenuUtil`, `GetMoneyString`, `print` |
 | Optional events | `MODIFIER_STATE_CHANGED`, `PLAYER_LOGOUT` |
 | Authored | `SLASH_AMDB1`, `SLASH_AMDB2`, the namespace table `AuctiMoggerDatabase`, the attached frame `AuctiMoggerDatabaseTip` (a named frame: the client creates its global, and those of its font strings) |
 
@@ -1164,13 +1164,14 @@ No `C_AuctionHouse` function appears anywhere, not even in a string.
   hook runs before the owner's own `Show`, so the first placement reads the
   edges the owner had before it was laid out.
 
-**`Adapters/tooltip.lua`** — hooks, lifecycle, Shift, re-entrancy guard
+**`Adapters/tooltip.lua`** — hooks, lifecycle, Shift and Ctrl, re-entrancy guard
 (§7.5). `Tooltip.new({ store, settings, say })` creates the attached frame
 and hooks nothing; `register()` installs the hooks once and answers the path
 in use (`processor`, `script` or `none`, kept in `path` for `/amdb status`).
 `onTooltip(owner, data)` is the hook entry, `onModifier(key)` the Shift
-rebuild, `setEnabled` / `isEnabled` the master switch, `hide` / `isShown` the
-frame's state.
+rebuild and the entry of a Ctrl key, which `onControl` answers by hiding the
+frame or restoring it; `setEnabled` / `isEnabled` the master switch, `hide` /
+`isShown` the frame's state.
 
 **`Adapters/options.lua`** — the `/amdb` slash command (§7.7) and the options
 panel (§7.8). `Options.new({ store, settings, character, tooltip, say,
@@ -1260,7 +1261,18 @@ SavedVariables lifecycle.
    TSM call it for the final layout: the client's own code
    (`GameTooltipDataMixin:SetWorldCursor`) warns that a tooltip shown by addon
    code taints what it reads back from it.
-7. Rendering is pcall-wrapped behind a busy guard; the first error is reported
+7. `MODIFIER_STATE_CHANGED` for Ctrl takes a shown frame down and keeps what
+   it rendered; the release builds it again, at the detail level the keys say
+   then, from the kept set. While Ctrl is held, every build — the hook, the
+   client's 0.2 s re-process, a Shift rebuild — keeps the frame down instead
+   of showing it: a hover under Ctrl shows nothing, and on the processor path
+   the re-process alone restores the frame on release, without the event. The
+   key's own state is read (`IsControlKeyDown`), not the event's direction:
+   with both Ctrl keys down, the first release changes nothing. The owner's
+   clear and hide and the master switch forget the kept display. The owner is
+   not touched, and there is no setting: the frame is only ever deferred,
+   never changed.
+8. Rendering is pcall-wrapped behind a busy guard; the first error is reported
    once, and a render that raised takes the frame down.
 
 Taint: the frame is ours and unprotected; every write is cosmetic. The owner is
@@ -1374,7 +1386,8 @@ one. The span rows follow wire order, with `· N sold` only where `qtySold` is
 known. The footer names the item id ungrouped (a player pastes it into a
 lookup), the category and the carrier's version. A collapsed owner tooltip
 (`IsTooltipCollapsed()`) always renders the three basics only, whatever is
-held or switched on.
+held or switched on. Ctrl held hides the frame altogether, at either level
+(§7.5.2 step 7).
 
 The contributor's rows (§7.12) follow the span rows and precede the footer:
 the `Reagents (p05)` total, one `  name  ×qty   p05` line per reagent (dim `—`
@@ -2146,7 +2159,9 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
    markets; `/reload`. Check the status line.
 2. Hover: a bag item, a chat link, an auction-house browse row, a commodity
    row, an item without data, a pet cage, a battle-pet link.
-3. Press and release Shift while hovering. Run `/amdb basic`, `/amdb standard`
+3. Press and release Shift while hovering. Hold Ctrl: the frame goes down and
+   comes back on release, at the level Shift says then; with both Ctrl keys
+   down, the first release changes nothing. Run `/amdb basic`, `/amdb standard`
    and each line toggle. `/amdb off`, `/amdb on`. Hover a listed item:
    `Live p05` sits right under `Min buyout`. Hover an item that is not
    listed: `Min buyout` says `not listed` and `Last listed` says how long ago.
@@ -2682,6 +2697,26 @@ showed: the profit as an amount and as a percent, at both levels.
   The tooltip source answers one per make (§13); the book's entries carry it.
 - Every §9 gate is green: `addon/scripts/ci_local.sh` and the tracker's
   bundle drift tests.
+
+### Follow-up — Ctrl hides the frame
+
+**Status: implemented; not yet seen in game.** Asked for beside the Shift
+block: a key that hides the panel altogether while it is held.
+
+- Ctrl takes the attached frame down and keeps what it rendered; the release
+  builds it again at the detail level the keys say then, from the set the
+  hook answered — its lines are not re-read (§7.5.2 step 7). While held,
+  every build keeps the frame down, so the client's 0.2 s re-process alone
+  brings it back on the processor path, and a hover under Ctrl shows nothing.
+- The key's state is read, not the event's direction. `IsControlKeyDown` and
+  the event's `LCTRL` / `RCTRL` key names were read from the build's generated
+  documentation (`InputDocumentation.lua`: the `IsShiftKeyDown` shape) and
+  the client's own call site (`Blizzard_Kiosk`), not from memory (§9). The
+  global joins the compat manifest with its fallback.
+- No setting: the frame is only ever deferred, never changed. The owner's
+  clear and hide and the master switch forget the kept display, so a release
+  raises nothing the game has taken down.
+- Every §9 gate is green: `addon/scripts/ci_local.sh` (990 tests).
 
 ## 12. Risks and mitigations
 

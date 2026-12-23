@@ -747,8 +747,8 @@ it (`POST /api/fetch?target=` runs one now). The files also live in the
 
 In game: enable the addon, pick this character's primary market with
 `/amdb market <target>`, then hover any item — a panel beside the game's
-tooltip shows its market data, and **Shift** switches to the detail block.
-`/amdb help` lists the rest.
+tooltip shows its market data, **Shift** switches to the detail block and
+**Ctrl** hides the panel while the key is held. `/amdb help` lists the rest.
 
 ### Update, stop, reset
 

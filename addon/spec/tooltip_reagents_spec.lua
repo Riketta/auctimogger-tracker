@@ -1,7 +1,8 @@
 -- Specs for the reagents subsystem as the tooltip's optional contributor
 -- (SPEC 7.12.3 and 7.5.2): asked once at the hook with the payload's lines,
--- its answer kept for the Shift rebuild, its rows placed after the craft line
--- at the standard level, a raising contributor reported once and detached.
+-- its answer kept for the Shift rebuild and the Ctrl release, its rows placed
+-- after the craft line at the standard level, a raising contributor reported
+-- once and detached.
 --
 -- The real store, decoder, row builder and attached frame run together over
 -- the golden carrier, as in tooltip_spec.lua; the contributors are recording
@@ -163,13 +164,23 @@ end
 
 describe("the reagents contributor", function()
     local saved = {}
-    local STUBS = { "CreateFrame", "UIParent", "GameTooltip", "ItemRefTooltip", "C_TooltipInfo", "issecretvalue" }
+    local STUBS = {
+        "CreateFrame",
+        "UIParent",
+        "GameTooltip",
+        "ItemRefTooltip",
+        "C_TooltipInfo",
+        "IsShiftKeyDown",
+        "IsControlKeyDown",
+        "issecretvalue",
+    }
     local A
     local frame
     local gameTooltip
     local itemRef
     local said
     local shift
+    local ctrl
 
     --- Hovers an item the way the game does: the hook, then the owner's show.
     ---@param tooltip table
@@ -210,6 +221,7 @@ describe("the reagents contributor", function()
         end
         said = {}
         shift = false
+        ctrl = false
         frame = newFrame()
         rawset(_G, "CreateFrame", function()
             return frame
@@ -224,6 +236,9 @@ describe("the reagents contributor", function()
         })
         rawset(_G, "IsShiftKeyDown", function()
             return shift
+        end)
+        rawset(_G, "IsControlKeyDown", function()
+            return ctrl
         end)
         rawset(_G, "issecretvalue", nil)
         rawset(_G, "C_TooltipInfo", nil)
@@ -299,6 +314,23 @@ describe("the reagents contributor", function()
         assert.equals(calls.rows[1][1], calls.rows[2][1], "the same set")
         assert.equals(#frame.lines - 1, lineWith(REAGENT_ROW), "before the footer")
         assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+    end)
+
+    it("renders the kept set again when Ctrl is released without asking twice", function()
+        local contributor, calls = newContributor()
+        local tooltip = tooltipOver(contributor)
+        hover(tooltip)
+        assert.equals(1, #calls.resolve)
+        ctrl = true
+        tooltip:onModifier("LCTRL")
+        assert.is_false(frame.shown)
+        ctrl = false
+        tooltip:onModifier("LCTRL")
+        assert.is_true(frame.shown)
+        assert.equals(1, #calls.resolve, "the lines are not re-read")
+        assert.equals(2, #calls.rows)
+        assert.equals(calls.rows[1][1], calls.rows[2][1], "the same set")
+        assert.equals(#frame.lines, lineWith(REAGENT_ROW), "where it stood at the standard level")
     end)
 
     it("gives a collapsed owner none of the rows", function()

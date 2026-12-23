@@ -22,7 +22,8 @@ local ADDON, A = ...
 --   PLAYER_LOGOUT  the settings are written back once more. Every change
 --                  already was, the moment it happened;
 --   MODIFIER_STATE_CHANGED  reaches the tooltip adapter, which rebuilds a
---                  shown frame at the other detail level.
+--                  shown frame at the other detail level, and takes it down
+--                  and back for Ctrl.
 --
 -- A feature that cannot start is reported in bad and left out; the login
 -- line and the update callbacks run all the same.

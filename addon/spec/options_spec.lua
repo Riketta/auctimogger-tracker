@@ -67,6 +67,7 @@ local OPTIONAL = {
     "ItemRefTooltip",
     "issecretvalue",
     "IsShiftKeyDown",
+    "IsControlKeyDown",
     "Settings",
     "MenuUtil",
     "GetMoneyString",

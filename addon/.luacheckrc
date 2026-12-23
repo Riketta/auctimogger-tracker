@@ -58,6 +58,7 @@ local GAME_FACING = {
 	"GetMoneyString",
 	"ItemRefTooltip",
 	"IsShiftKeyDown",
+	"IsControlKeyDown",
 	"MenuUtil",
 	"Settings",
 	"TooltipDataProcessor",

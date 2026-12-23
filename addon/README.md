@@ -176,6 +176,10 @@ Hold **Shift** to replace the optional lines with the detail block:
 Items are tracked by item id, so variants of a gear piece (item level, suffix)
 share one record. Battle pets are looked up by species.
 
+Hold **Ctrl** to take the panel down while the key is held; it comes back when
+you release, at the level Shift says then. The game's own tooltip is never
+touched, and nothing of this is a setting.
+
 **Presets.** `standard` shows everything above; `basic` keeps the three bold
 lines. Every other line can be switched on or off on its own.
 

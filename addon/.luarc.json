@@ -24,6 +24,7 @@
 		"insulate",
 		"issecretvalue",
 		"IsShiftKeyDown",
+		"IsControlKeyDown",
 		"it",
 		"ItemRefTooltip",
 		"lazy_setup",

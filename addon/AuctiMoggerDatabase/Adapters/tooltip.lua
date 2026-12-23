@@ -17,7 +17,8 @@ local ADDON, A = ...
 -- The owner is only ever read. Its Show is not called, though LibExtraTip and
 -- TSM call it for the final layout: the client's own code warns that a
 -- tooltip shown by addon code taints what it reads back from it. Shift
--- rebuilds our own frame at the other detail level, so nothing of ours
+-- rebuilds our own frame at the other detail level, and Ctrl takes it down
+-- while the key is held and brings it back on release, so nothing of ours
 -- re-enters the game's tooltip code. A render that raises is reported once,
 -- and a render that is re-entered while it runs is dropped on the spot.
 --
@@ -78,6 +79,7 @@ local ExtraTip = A.ExtraTip
 ---@field reported boolean true once the first error was reported
 ---@field watched boolean true once the owners' hooks are installed
 ---@field shown AmdbTipPending|nil what the shown frame renders; nil while it is hidden
+---@field suppressed AmdbTipPending|nil what Ctrl holds down: built again on release; nil otherwise (SPEC 7.5.2)
 local Tooltip = {}
 Tooltip.__index = Tooltip
 A.Tooltip = Tooltip
@@ -115,6 +117,16 @@ local function shiftDown()
         return false
     end
     local ok, down = pcall(IsShiftKeyDown)
+    return ok and down == true
+end
+
+--- Whether Ctrl is held: a missing API, or one that raises, reads as released.
+---@return boolean down
+local function ctrlDown()
+    if type(IsControlKeyDown) ~= "function" then
+        return false
+    end
+    local ok, down = pcall(IsControlKeyDown)
     return ok and down == true
 end
 
@@ -304,6 +316,7 @@ function Tooltip.new(deps)
     self.reported = false
     self.watched = false
     self.shown = nil
+    self.suppressed = nil
     return self
 end
 
@@ -329,10 +342,13 @@ function Tooltip:isShown()
     return self.shown ~= nil
 end
 
---- Takes the frame down. Safe to call when it is already down.
+--- Takes the frame down. Safe to call when it is already down. A display
+--- Ctrl is holding down is forgotten with it: its owner is gone, or the
+--- switch is off, and a release must not raise it again.
 function Tooltip:hide()
     self.tip:hide()
     self.shown = nil
+    self.suppressed = nil
 end
 
 ---@param err any what a render raised
@@ -405,7 +421,11 @@ end
 
 --- Builds the rows for a target the primary market has, and displays them at
 --- once (SPEC 7.5.2). `data` is the processor's payload at the hook, where the
---- contributor is asked; a rebuild (Shift) passes the set it answered instead.
+--- contributor is asked; a rebuild (Shift, or Ctrl released) passes the set it
+--- answered instead. While Ctrl is held the frame stays down and the display
+--- is kept, whatever asked for it: the hook, the client's re-process, a Shift
+--- rebuild. So a release restores the frame on the processor path even without
+--- the modifier event, and a hover under Ctrl shows nothing.
 ---@param owner any
 ---@param target AmdbTipTarget
 ---@param data any the processor's payload, or nil on the script path and on a rebuild
@@ -421,7 +441,32 @@ function Tooltip:prepare(owner, target, data, kept)
     local context = self:context(subject, owner, shift)
     context.extraRows = self:extraRows(set, context)
     local rows = TooltipLines.build(subject.record, context)
-    self:display({ owner = owner, target = target, rows = rows, shift = shift, set = set })
+    local pending = { owner = owner, target = target, rows = rows, shift = shift, set = set }
+    if ctrlDown() then
+        self:suppress(pending)
+        return
+    end
+    self.suppressed = nil
+    self:display(pending)
+end
+
+--- Ctrl held (SPEC 7.5.2 step 7): the frame goes down and `pending` stays
+--- what the owner shows, to be built again when the key is released.
+---@param pending AmdbTipPending
+function Tooltip:suppress(pending)
+    self:hide()
+    self.suppressed = pending
+end
+
+--- Builds a kept display again and shows the frame: the set the hook answered
+--- is rendered, its lines are not re-read, and the detail level is read
+--- afresh. A build that raised is reported.
+---@param pending AmdbTipPending
+function Tooltip:rebuild(pending)
+    local ok, err = pcall(self.prepare, self, pending.owner, pending.target, nil, pending.set)
+    if not ok then
+        self:report(err)
+    end
 end
 
 --- The contributor's rows for a set at the context's level; nil without a
@@ -507,10 +552,18 @@ function Tooltip:onTooltip(owner, data)
 end
 
 --- MODIFIER_STATE_CHANGED: a Shift press or release rebuilds a shown frame
---- at the other detail level (SPEC 7.5.2). The owner is not touched.
----@param key any the modifier the event names ("LSHIFT" or "RSHIFT")
+--- at the other detail level (SPEC 7.5.2 step 6); a Ctrl key goes to
+--- `onControl`. The owner is not touched.
+---@param key any the modifier the event names ("LSHIFT", "RCTRL", ...)
 function Tooltip:onModifier(key)
-    if type(key) ~= "string" or key:find("SHIFT", 1, true) == nil then
+    if type(key) ~= "string" then
+        return
+    end
+    if key:find("CTRL", 1, true) ~= nil then
+        self:onControl()
+        return
+    end
+    if key:find("SHIFT", 1, true) == nil then
         return
     end
     local shown = self.shown
@@ -520,10 +573,29 @@ function Tooltip:onModifier(key)
     if self:detailWanted(shown.owner) == shown.shift then
         return
     end
-    -- The rebuild renders the set the hook answered; the lines are not re-read.
-    local ok, err = pcall(self.prepare, self, shown.owner, shown.target, nil, shown.set)
-    if not ok then
-        self:report(err)
+    self:rebuild(shown)
+end
+
+--- A Ctrl key pressed or released (SPEC 7.5.2 step 7). The key's own state
+--- is read, not the event's direction: with both Ctrl keys down, the first
+--- release changes nothing. Held: a shown frame goes down, kept. Released:
+--- the kept display is built again, at the level the keys say now. The owner
+--- is not touched either way.
+function Tooltip:onControl()
+    if self.busy then
+        return
+    end
+    if ctrlDown() then
+        local shown = self.shown
+        if shown ~= nil then
+            self:suppress(shown)
+        end
+        return
+    end
+    local suppressed = self.suppressed
+    self.suppressed = nil
+    if suppressed ~= nil then
+        self:rebuild(suppressed)
     end
 end
 

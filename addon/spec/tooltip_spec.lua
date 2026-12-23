@@ -1,6 +1,6 @@
 -- Specs for Adapters/tooltip.lua: the hook registration on both paths, the
--- lifecycle, Shift, secret values, the re-entrancy guard and the once-only
--- error report of SPEC 7.5 (section 10 "tooltip").
+-- lifecycle, Shift, Ctrl, secret values, the re-entrancy guard and the
+-- once-only error report of SPEC 7.5 (section 10 "tooltip").
 --
 -- The real store, decoder, row builder and attached frame run together: the
 -- golden carrier is loaded, the owners are frames that record their hooks,
@@ -187,6 +187,7 @@ local STUBS = {
     "TooltipDataProcessor",
     "Enum",
     "IsShiftKeyDown",
+    "IsControlKeyDown",
     "issecretvalue",
 }
 
@@ -202,6 +203,7 @@ describe("the tooltip adapter", function()
     local itemRef
     local said
     local shift
+    local ctrl
     local createdKind
     local saved
 
@@ -265,6 +267,7 @@ describe("the tooltip adapter", function()
         end
         said = {}
         shift = false
+        ctrl = false
         frame = newFrame()
         createdKind = nil
         rawset(_G, "CreateFrame", function(kind)
@@ -282,6 +285,9 @@ describe("the tooltip adapter", function()
         })
         rawset(_G, "IsShiftKeyDown", function()
             return shift
+        end)
+        rawset(_G, "IsControlKeyDown", function()
+            return ctrl
         end)
         gameTooltip = newOwner(LINK)
         itemRef = newOwner(LINK)
@@ -701,7 +707,7 @@ describe("the tooltip adapter", function()
             assert.equals(1, frame.shownCount)
             hover()
             shift = true
-            tooltip:onModifier("LCTRL")
+            tooltip:onModifier("LALT")
             assert.equals(2, frame.shownCount)
         end)
 
@@ -725,6 +731,179 @@ describe("the tooltip adapter", function()
             shift = true
             hover()
             assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+        end)
+    end)
+
+    ---------------------------------------------------------------------- Ctrl
+
+    describe("Ctrl", function()
+        before_each(function()
+            processor(true)
+            assert.equals("processor", tooltip:register())
+        end)
+
+        it("shows nothing at the hook while Ctrl is held, and the frame at once on release", function()
+            ctrl = true
+            hover()
+            assert.is_false(frame.shown)
+            assert.is_false(tooltip:isShown())
+            assert.equals(0, frame.shownCount)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            -- Our own frame, at once: the owner was never asked to refresh.
+            assert.is_true(frame.shown)
+            assert.equals(1, frame.shownCount)
+            assert.equals(FLOOR_25, rightOf(frame, "Min buyout"))
+            assert.same({}, said)
+        end)
+
+        it("takes a shown frame down when Ctrl is pressed, and brings it back on release", function()
+            hover()
+            assert.is_true(frame.shown)
+            ctrl = true
+            tooltip:onModifier("RCTRL")
+            assert.is_false(frame.shown)
+            assert.is_false(tooltip:isShown())
+            ctrl = false
+            tooltip:onModifier("RCTRL")
+            assert.is_true(frame.shown)
+            assert.is_true(tooltip:isShown())
+            assert.equals(2, frame.shownCount)
+            assert.equals(FLOOR_25, rightOf(frame, "Min buyout"))
+        end)
+
+        it(
+            "keeps the frame down through the client's re-process while held, and reads a release at the next build",
+            function()
+                -- Without the modifier event, the client's 0.2 s re-process is what
+                -- brings the frame back: the owner is cleared, then processed again.
+                hover()
+                ctrl = true
+                hover()
+                assert.is_false(frame.shown)
+                assert.equals(1, frame.shownCount)
+                ctrl = false
+                hover()
+                assert.is_true(frame.shown)
+                assert.equals(2, frame.shownCount)
+            end
+        )
+
+        it("builds again at the level the keys say on release, not the one the frame had", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            -- Shift changes nothing while the frame is down.
+            shift = true
+            tooltip:onModifier("LSHIFT")
+            assert.is_false(frame.shown)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_true(frame.shown)
+            assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+        end)
+
+        it("reads the key's state, not the event's: both Ctrl keys down, the first release changes nothing", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            tooltip:onModifier("RCTRL")
+            -- Left Ctrl is released; right Ctrl is still down.
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            assert.equals(1, frame.shownCount)
+            ctrl = false
+            tooltip:onModifier("RCTRL")
+            assert.is_true(frame.shown)
+            assert.equals(2, frame.shownCount)
+        end)
+
+        it("restores the item hovered while held, not the one before it", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            gameTooltip.hooks.OnTooltipCleared(gameTooltip)
+            hover(117)
+            assert.is_false(frame.shown)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_true(frame.shown)
+            assert.equals("999999g 99s 99c" .. DIM .. "  ×1" .. RESET, rightOf(frame, "Min buyout"))
+        end)
+
+        it("restores nothing once the owner is cleared, hidden, or the switch is off", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            gameTooltip.hooks.OnTooltipCleared(gameTooltip)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            gameTooltip.hooks.OnHide(gameTooltip)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            tooltip:setEnabled(false)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            -- Three hovers, three shows: no release raised a fourth.
+            assert.equals(3, frame.shownCount)
+        end)
+
+        it("restores nothing for an item the market lacks", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            hover(123456)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            assert.equals(1, frame.shownCount)
+        end)
+
+        it("does nothing without the key API: the frame shows at once", function()
+            rawset(_G, "IsControlKeyDown", nil)
+            hover()
+            assert.is_true(frame.shown)
+            tooltip:onModifier("LCTRL")
+            assert.is_true(frame.shown)
+            assert.equals(1, frame.shownCount)
+        end)
+
+        it("does nothing for another modifier, or while the frame is down", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LALT")
+            assert.is_true(frame.shown)
+            assert.equals(1, frame.shownCount)
+            gameTooltip.hooks.OnHide(gameTooltip)
+            tooltip:onModifier("LCTRL")
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            assert.equals(1, frame.shownCount)
+            assert.same({}, said)
+        end)
+
+        it("reports a build that raised on release once, and leaves the frame down", function()
+            hover()
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            local lines = A.Core.TooltipLines
+            lines.build = function()
+                error("rows failed", 0)
+            end
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            assert.same({ { "tooltip error (reported once): rows failed", "bad" } }, said)
         end)
     end)
 
