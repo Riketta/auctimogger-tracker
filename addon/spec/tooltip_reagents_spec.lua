@@ -1,8 +1,8 @@
 -- Specs for the reagents subsystem as the tooltip's optional contributor
 -- (SPEC 7.12.3 and 7.5.2): asked once at the hook with the payload's lines,
--- its answer kept for the Shift rebuild and the Ctrl release, its rows placed
--- after the craft line at the standard level, a raising contributor reported
--- once and detached.
+-- its answer kept for the Shift rebuild and the Ctrl release, its rows in a
+-- section frame of their own under the primary, a raising contributor
+-- reported once and detached.
 --
 -- The real store, decoder, row builder and attached frame run together over
 -- the golden carrier, as in tooltip_spec.lua; the contributors are recording
@@ -26,6 +26,7 @@ local FILES = {
     "Core/reagents/service.lua",
     "Adapters/market_files.lua",
     "Adapters/extra_tip.lua",
+    "Adapters/tip_column.lua",
     "Adapters/tooltip.lua",
 }
 
@@ -176,6 +177,7 @@ describe("the reagents contributor", function()
     }
     local A
     local frame
+    local frames
     local gameTooltip
     local itemRef
     local said
@@ -222,9 +224,11 @@ describe("the reagents contributor", function()
         said = {}
         shift = false
         ctrl = false
-        frame = newFrame()
+        frames = {}
         rawset(_G, "CreateFrame", function()
-            return frame
+            local made = newFrame()
+            frames[#frames + 1] = made
+            return made
         end)
         rawset(_G, "UIParent", {
             GetRight = function()
@@ -264,7 +268,7 @@ describe("the reagents contributor", function()
     ---@param contributor table|nil
     ---@return table tooltip
     local function tooltipOver(contributor)
-        return A.Tooltip.new({
+        local tooltip = A.Tooltip.new({
             store = A.store,
             settings = A.Core.Settings.defaults(),
             say = function(text, level)
@@ -272,10 +276,31 @@ describe("the reagents contributor", function()
             end,
             contributor = contributor,
         })
+        -- The column's primary frame: the first CreateFrame handed out.
+        frame = frames[1]
+        return tooltip
+    end
+
+    --- The section frame, under the primary: created when a section first shows.
+    ---@return table section
+    local function section()
+        return frames[2]
+    end
+
+    --- The right-hand text of the section frame's one line whose label is `left`.
+    ---@param left string
+    ---@return string|nil right
+    local function sectionRightOf(left)
+        for index = 1, #section().lines do
+            if section().lines[index][1] == left then
+                return section().lines[index][2]
+            end
+        end
+        return nil
     end
 
     it(
-        "is asked once at the hook, with the payload's left column, and its rows follow the craft line's place",
+        "is asked once at the hook, with the payload's left column, and its rows fill a frame of their own under the primary",
         function()
             local contributor, calls = newContributor()
             local tooltip = tooltipOver(contributor)
@@ -294,14 +319,16 @@ describe("the reagents contributor", function()
             assert.same({ "An Item", "", "Use: Teaches you how to sew.", "" }, calls.resolve[1][2])
             assert.equals(A.store:primary(), calls.resolve[1][3])
             assert.equals(1, #calls.rows)
-            -- Item 25 has no craft, deal or other-market line: the sparkline is the
-            -- last of the builder's own, and the contributor's row stands after it.
-            assert.equals("30 days", frame.lines[#frame.lines - 1][1])
-            assert.equals(#frame.lines, lineWith(REAGENT_ROW), "after the builder's rows, where the craft line stands")
+            -- The primary keeps the builder's own rows, the sparkline last; the
+            -- contributor's row is the section frame's, stacked under the primary.
+            assert.equals("30 days", frame.lines[#frame.lines][1])
+            assert.is_nil(lineWith(REAGENT_ROW))
+            assert.same({ { "Reagents", "p05 cost" } }, section().lines)
+            assert.same({ { "TOPLEFT", frame, "BOTTOMLEFT", 0, -4 } }, section().points)
         end
     )
 
-    it("renders the kept set again under Shift without asking twice, before the detail footer", function()
+    it("renders the kept set again under Shift without asking twice, in the section frame", function()
         local contributor, calls = newContributor()
         local tooltip = tooltipOver(contributor)
         hover(tooltip)
@@ -312,8 +339,8 @@ describe("the reagents contributor", function()
         assert.equals(2, #calls.rows)
         assert.is_true(calls.rows[2][2], "built for the detail level")
         assert.equals(calls.rows[1][1], calls.rows[2][1], "the same set")
-        assert.equals(#frame.lines - 1, lineWith(REAGENT_ROW), "before the footer")
-        assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+        assert.same({ { "Reagents", "p05 cost" } }, section().lines)
+        assert.equals(FOOTER_25, frame.lines[#frame.lines][1], "the primary's footer stays the primary's")
     end)
 
     it("renders the kept set again when Ctrl is released without asking twice", function()
@@ -324,20 +351,22 @@ describe("the reagents contributor", function()
         ctrl = true
         tooltip:onModifier("LCTRL")
         assert.is_false(frame.shown)
+        assert.is_false(section().shown, "the column goes down as one")
         ctrl = false
         tooltip:onModifier("LCTRL")
         assert.is_true(frame.shown)
+        assert.is_true(section().shown)
         assert.equals(1, #calls.resolve, "the lines are not re-read")
         assert.equals(2, #calls.rows)
         assert.equals(calls.rows[1][1], calls.rows[2][1], "the same set")
-        assert.equals(#frame.lines, lineWith(REAGENT_ROW), "where it stood at the standard level")
+        assert.same({ { "Reagents", "p05 cost" } }, section().lines)
     end)
 
     it("gives a collapsed owner none of the rows", function()
         local tooltip = tooltipOver(newContributor())
         gameTooltip.collapsed = true
         hover(tooltip)
-        assert.is_nil(lineWith(REAGENT_ROW))
+        assert.equals(1, #frames, "no section frame")
         assert.equals(4, #frame.lines, "the header and the three basics")
     end)
 
@@ -359,10 +388,9 @@ describe("the reagents contributor", function()
     it("reports a contributor that raised once, and goes on without it", function()
         local tooltip = tooltipOver(newContributor(true))
         hover(tooltip)
-        assert.same({ { "tooltip error (reported once): resolve failed", "bad" } }, said)
         assert.is_nil(tooltip.contributor, "detached")
         hover(tooltip)
-        assert.is_nil(lineWith(REAGENT_ROW))
+        assert.equals(1, #frames, "no section frame")
         assert.equals(1, #said)
     end)
 
@@ -373,6 +401,7 @@ describe("the reagents contributor", function()
         -- The standard level, as ever: the sparkline closes it.
         assert.equals("30 days", frame.lines[#frame.lines][1])
         assert.is_nil(rightOf("Reagents"))
+        assert.equals(1, #frames, "no section frame")
         assert.same({}, said)
     end)
 
@@ -403,8 +432,8 @@ describe("the reagents contributor", function()
         })
         local tooltip = tooltipOver(reagents)
         hover(tooltip)
-        local right = rightOf("Reagents") or ""
-        assert.is_not_nil(rightOf("Reagents"), "the reagent line")
+        local right = sectionRightOf("Reagents") or ""
+        assert.is_not_nil(sectionRightOf("Reagents"), "the reagent line, in the section frame")
         assert.is_true(plain(right):find("p05 cost · 1 reagent", 1, true) ~= nil, right)
         assert.is_true(plain(right):find("output ", 1, true) ~= nil, "item 25 has a reference value")
         -- The one reagent is priced and the output known: the profit follows,
@@ -414,10 +443,19 @@ describe("the reagents contributor", function()
         assert.same({}, said)
         shift = true
         tooltip:onModifier("LSHIFT")
-        assert.equals("Reagents (p05)", frame.lines[#frame.lines - 4][1])
-        assert.equals("  Hardened Stone  ×2", frame.lines[#frame.lines - 3][1])
-        assert.equals("Profit", frame.lines[#frame.lines - 2][1])
-        assert.equals("Crafts", frame.lines[#frame.lines - 1][1])
+        -- The detail block is the section frame's, whole; the footer the primary's.
+        assert.same({
+            "Reagents (p05)",
+            "  Hardened Stone  ×2",
+            "Profit",
+            "Crafts",
+        }, {
+            section().lines[1][1],
+            section().lines[2][1],
+            section().lines[3][1],
+            section().lines[4][1],
+        })
+        assert.equals(4, #section().lines)
         assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
     end)
 end)

@@ -73,6 +73,7 @@ pub const FILES: &[AddonFile] = &[
     addon_file!("Adapters/compat.lua"),
     addon_file!("Adapters/reagents_game.lua"),
     addon_file!("Adapters/extra_tip.lua"),
+    addon_file!("Adapters/tip_column.lua"),
     addon_file!("Adapters/tooltip.lua"),
     addon_file!("Adapters/options.lua"),
     addon_file!("Adapters/public_api.lua"),

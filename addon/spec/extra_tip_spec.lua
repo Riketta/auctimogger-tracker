@@ -50,6 +50,8 @@ local function newTipFrame()
         calls = {},
         shown = false,
         width = 200,
+        height = 100,
+        top = 600,
         scale = 1,
     }
     function frame:SetFrameStrata(strata)
@@ -92,6 +94,16 @@ local function newTipFrame()
     end
     function frame:GetWidth()
         return self.width
+    end
+    function frame:GetHeight()
+        return self.height
+    end
+    -- The bottom edge follows the top and the height.
+    function frame:GetTop()
+        return self.top
+    end
+    function frame:GetBottom()
+        return self.top - self.height
     end
     function frame:GetEffectiveScale()
         return self.scale
@@ -203,7 +215,7 @@ describe("ExtraTip", function()
     end)
 
     it("creates one named GameTooltip from the template, with no owner until it is shown", function()
-        local extra = ExtraTip.new()
+        local extra = ExtraTip.new(NAME, true)
         assert.equals(1, #created)
         assert.same({ "GameTooltip", NAME, screen, "GameTooltipTemplate" }, created[1])
         assert.equals(extra.tip, frame)
@@ -217,6 +229,62 @@ describe("ExtraTip", function()
         local extra = ExtraTip.new()
         assert.is_false(extra:isShown())
         assert.is_false(frame.shown)
+    end)
+
+    it(
+        "is created by the column with the primary's name and clamped, a section with its own name and unclamped",
+        function()
+            assert.equals(NAME, ExtraTip.FRAME_NAME)
+            ExtraTip.new(ExtraTip.FRAME_NAME, true)
+            assert.same({ "GameTooltip", NAME, screen, "GameTooltipTemplate" }, created[1])
+            assert.is_true(frame.clamped)
+            ExtraTip.new("AuctiMoggerDatabaseSection1", false)
+            assert.same({ "GameTooltip", "AuctiMoggerDatabaseSection1", screen, "GameTooltipTemplate" }, created[2])
+            assert.is_false(frame.clamped)
+        end
+    )
+
+    it("answers the side it placed the frame on, and decides by a width given for a column", function()
+        local extra = ExtraTip.new()
+        -- The frame is 200 wide and fits (1712 + 8 + 200 = 1920); a 300 px column would not.
+        local fitting = newRegion(400, 1712, 1)
+        assert.equals("right", extra:place(fitting))
+        assert.equals("right", extra.side)
+        assert.equals("left", extra:place(fitting, 300))
+        assert.equals("left", extra.side)
+        assert.same({ { "TOPRIGHT", fitting, "TOPLEFT", -8, -10 } }, frame.points)
+    end)
+
+    it("reads its own width, height and edges in pixels, and any region's for the column", function()
+        local extra = ExtraTip.new()
+        frame.width = 200
+        frame.height = 120
+        frame.top = 600
+        frame.scale = 0.5
+        assert.equals(100, extra:width())
+        assert.equals(60, extra:height())
+        assert.equals(300, extra:top())
+        assert.equals(240, extra:bottom())
+        -- The screen's bottom edge, for the room below; nil without the getter.
+        local region = newRegion(0, 1920, 1)
+        region.GetBottom = function()
+            return 20
+        end
+        assert.equals(20, ExtraTip.measure(region, "GetBottom"))
+        assert.is_nil(ExtraTip.measure(region, "GetTop"))
+        -- An edge the frame does not answer.
+        frame.GetTop = nil
+        assert.is_nil(extra:top())
+    end)
+
+    it("stacks under or over another frame by the arguments it is given, keeping its rows", function()
+        local extra = ExtraTip.new()
+        extra:show(owner, rows())
+        local previous = { name = "the frame before" }
+        extra:stack(previous, "TOPLEFT", "BOTTOMLEFT", -4)
+        assert.same({ { "TOPLEFT", previous, "BOTTOMLEFT", 0, -4 } }, frame.points)
+        assert.equals(3, #frame.lines, "the rows stay")
+        assert.is_true(extra:isShown())
     end)
 
     it("renders a double line through AddDoubleLine and a single line through AddLine, in order", function()

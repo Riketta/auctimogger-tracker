@@ -68,6 +68,8 @@ local GAME_FACING = {
 	-- authored
 	"AuctiMoggerDatabase",
 	"AuctiMoggerDatabaseTip",
+	"AuctiMoggerDatabaseSection1",
+	"AuctiMoggerDatabaseSection2",
 	"GetAuctionBuyout",
 	"SLASH_AMDB1",
 	"SLASH_AMDB2",

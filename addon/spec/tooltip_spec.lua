@@ -23,6 +23,7 @@ local FILES = {
     "Core/anchor.lua",
     "Adapters/market_files.lua",
     "Adapters/extra_tip.lua",
+    "Adapters/tip_column.lua",
     "Adapters/tooltip.lua",
 }
 
@@ -199,6 +200,7 @@ describe("the tooltip adapter", function()
     local A
     local tooltip
     local frame
+    local frames
     local gameTooltip
     local itemRef
     local said
@@ -268,11 +270,13 @@ describe("the tooltip adapter", function()
         said = {}
         shift = false
         ctrl = false
-        frame = newFrame()
+        frames = {}
         createdKind = nil
         rawset(_G, "CreateFrame", function(kind)
             createdKind = kind
-            return frame
+            local made = newFrame()
+            frames[#frames + 1] = made
+            return made
         end)
         -- A 1920 px screen at scale 1: its right edge is what the side reads.
         rawset(_G, "UIParent", {
@@ -306,6 +310,8 @@ describe("the tooltip adapter", function()
                 said[#said + 1] = { text, level }
             end,
         })
+        -- The column's primary frame: the first CreateFrame handed out.
+        frame = frames[1]
     end)
 
     after_each(function()
@@ -318,6 +324,7 @@ describe("the tooltip adapter", function()
 
     it("creates the attached frame when it is built, and hooks nothing before register", function()
         assert.equals("GameTooltip", createdKind)
+        assert.equals(1, #frames, "the primary alone; a section's frame comes when a section first shows")
         assert.equals("none", tooltip.path)
         assert.same({}, gameTooltip.hooks)
         assert.same({}, itemRef.hooks)

@@ -17,18 +17,22 @@ local ADDON, A = ...
 -- The owner is only ever read. Its Show is not called, though LibExtraTip and
 -- TSM call it for the final layout: the client's own code warns that a
 -- tooltip shown by addon code taints what it reads back from it. Shift
--- rebuilds our own frame at the other detail level, and Ctrl takes it down
+-- rebuilds our own column at the other detail level, and Ctrl takes it down
 -- while the key is held and brings it back on release, so nothing of ours
 -- re-enters the game's tooltip code. A render that raises is reported once,
 -- and a render that is re-entered while it runs is dropped on the spot.
+--
+-- What is shown is a column (Adapters/tip_column.lua): the primary frame with
+-- the market rows, and one frame per section a contributor built (SPEC 7.12),
+-- stacked under the primary, or over it, or left out, as its fit decides.
 --
 -- Taint: the hooks are the client's own (a post-call, HookScript) and the
 -- frame is ours and unprotected. Nothing is combat-gated.
 
 -- Wiring invariant of the TOC order, failed loudly rather than at the first call.
 assert(
-    type(A.ExtraTip) == "table" and type(A.ExtraTip.new) == "function",
-    ADDON .. ": A.ExtraTip must be set before Adapters/tooltip.lua loads"
+    type(A.TipColumn) == "table" and type(A.TipColumn.new) == "function",
+    ADDON .. ": A.TipColumn must be set before Adapters/tooltip.lua loads"
 )
 
 ---@type AmdbResolveModule
@@ -37,8 +41,8 @@ local Resolve = A.Core.Resolve
 local TooltipLines = A.Core.TooltipLines
 ---@type AmdbSettingsModule
 local Preferences = A.Core.Settings
----@type AmdbExtraTip
-local ExtraTip = A.ExtraTip
+---@type AmdbTipColumn
+local Column = A.TipColumn
 
 ---@alias AmdbHookPath "processor"|"script"|"none"
 
@@ -56,9 +60,9 @@ local ExtraTip = A.ExtraTip
 
 --- One display of the attached frame.
 ---@class AmdbTipPending
----@field owner AmdbTipOwner the tooltip the frame attaches to
+---@field owner AmdbTipOwner the tooltip the column attaches to
 ---@field target AmdbTipTarget what the owner shows
----@field rows AmdbTipRow[] built for the `shift` detail level
+---@field parts AmdbTipPart[] the column's frames, top to bottom: the market rows, then one part per section
 ---@field shift boolean the detail level the rows were built for
 ---@field set AmdbReagentSet|nil what the contributor answered at the hook (SPEC 7.12); rendered again at the other level
 
@@ -73,7 +77,7 @@ local ExtraTip = A.ExtraTip
 ---@field settings AmdbSettings
 ---@field say fun(text: string, level: AmdbReportLevel)
 ---@field contributor AmdbReagentContributor|nil set to nil once it raised (reported once, detached)
----@field tip AmdbExtraTip the attached frame
+---@field column AmdbTipColumn the frames
 ---@field path AmdbHookPath the hook path in use; "none" until `register` ran
 ---@field busy boolean a render is running: a re-entrant display is dropped
 ---@field reported boolean true once the first error was reported
@@ -310,7 +314,7 @@ function Tooltip.new(deps)
     self.settings = deps.settings
     self.say = deps.say
     self.contributor = deps.contributor
-    self.tip = ExtraTip.new()
+    self.column = Column.new()
     self.path = "none"
     self.busy = false
     self.reported = false
@@ -346,7 +350,7 @@ end
 --- Ctrl is holding down is forgotten with it: its owner is gone, or the
 --- switch is off, and a release must not raise it again.
 function Tooltip:hide()
-    self.tip:hide()
+    self.column:hide()
     self.shown = nil
     self.suppressed = nil
 end
@@ -439,9 +443,12 @@ function Tooltip:prepare(owner, target, data, kept)
     local set = kept ~= nil and kept or self:resolveReagents(owner, target, data)
     local shift = self:detailWanted(owner)
     local context = self:context(subject, owner, shift)
-    context.extraRows = self:extraRows(set, context)
-    local rows = TooltipLines.build(subject.record, context)
-    local pending = { owner = owner, target = target, rows = rows, shift = shift, set = set }
+    local parts = { { rows = TooltipLines.build(subject.record, context) } }
+    local section = self:sectionRows(set, context)
+    if section ~= nil then
+        parts[#parts + 1] = { rows = section }
+    end
+    local pending = { owner = owner, target = target, parts = parts, shift = shift, set = set }
     if ctrlDown() then
         self:suppress(pending)
         return
@@ -469,15 +476,17 @@ function Tooltip:rebuild(pending)
     end
 end
 
---- The contributor's rows for a set at the context's level; nil without a
---- contributor or a set. A contributor that raises is reported once and
---- detached for the session.
+--- The contributor's rows for a set at the context's level: the rows of a
+--- section frame of their own under the primary (SPEC 7.12.7); nil without a
+--- contributor, a set or rows, and for a collapsed owner, whose level is the
+--- three basics and nothing else. A contributor that raises is reported once
+--- and detached for the session.
 ---@param set AmdbReagentSet|nil
 ---@param context AmdbTipContext
 ---@return AmdbTipRow[]|nil rows
-function Tooltip:extraRows(set, context)
+function Tooltip:sectionRows(set, context)
     local contributor = self.contributor
-    if contributor == nil or set == nil then
+    if contributor == nil or set == nil or context.collapsed then
         return nil
     end
     local ok, rows = pcall(contributor.rows, contributor, set, context)
@@ -486,26 +495,29 @@ function Tooltip:extraRows(set, context)
         self.contributor = nil
         return nil
     end
+    if type(rows) ~= "table" or #rows == 0 then
+        return nil
+    end
     return rows
 end
 
---- Shows the frame for `pending` beside its owner. The owner's own shown
+--- Shows the column for `pending` beside its owner. The owner's own shown
 --- state is not consulted: the hook runs before the game shows the owner. A
 --- render that is re-entered while another runs is dropped, and one that
---- raised takes the frame down and is reported.
+--- raised takes the column down and is reported.
 ---@param pending AmdbTipPending
 function Tooltip:display(pending)
     if self.busy then
         return
     end
     self.busy = true
-    local ok, err = pcall(self.tip.show, self.tip, pending.owner, pending.rows)
+    local ok, err = pcall(self.column.show, self.column, pending.owner, pending.parts)
     self.busy = false
     if ok then
         self.shown = pending
     else
         -- Whatever a failed render left up comes down.
-        pcall(self.tip.hide, self.tip)
+        pcall(self.column.hide, self.column)
         self:report(err)
     end
 end
@@ -518,7 +530,7 @@ function Tooltip:replace()
     if shown == nil or self.busy then
         return
     end
-    local ok, err = pcall(self.tip.place, self.tip, shown.owner)
+    local ok, err = pcall(self.column.place, self.column, shown.owner)
     if not ok then
         self:report(err)
     end

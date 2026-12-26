@@ -10,6 +10,8 @@
 		"arg",
 		"AuctiMoggerDatabase",
 		"AuctiMoggerDatabaseTip",
+		"AuctiMoggerDatabaseSection1",
+		"AuctiMoggerDatabaseSection2",
 		"before_each",
 		"C_Item",
 		"C_Timer",

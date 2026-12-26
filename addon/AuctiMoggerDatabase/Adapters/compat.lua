@@ -68,7 +68,14 @@ Compat.optionalGlobals = {
 }
 Compat.optionalEvents = { "MODIFIER_STATE_CHANGED", "PLAYER_LOGOUT", "GET_ITEM_INFO_RECEIVED" }
 
-Compat.authored = { "SLASH_AMDB1", "SLASH_AMDB2", "AuctiMoggerDatabase", "AuctiMoggerDatabaseTip" }
+Compat.authored = {
+    "SLASH_AMDB1",
+    "SLASH_AMDB2",
+    "AuctiMoggerDatabase",
+    "AuctiMoggerDatabaseTip",
+    "AuctiMoggerDatabaseSection1",
+    "AuctiMoggerDatabaseSection2",
+}
 
 Compat.fallbacks = {
     TooltipDataProcessor = "hook OnTooltipSetItem on the two tooltip frames instead (SPEC 7.5.1)",

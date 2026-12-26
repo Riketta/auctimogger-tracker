@@ -10,7 +10,8 @@ the `addon-sync` command, the sniper reading the database through its
 reagents subsystem (§7.12) — a recipe's reagents priced at the latest p05 —
 is implemented: the tracker's `names` and `recipes` feed sections (batch 9)
 and the addon island (batch 10); the docs and the in-game pass (batch 11)
-remain, as does the in-game validation of §10, the owner's. This file is the single
+remain, as does the in-game validation of §10, the owner's; the tooltip's
+column of frames (batch 12) is implemented and waits for the same pass. This file is the single
 source of truth for the AuctiMogger Database addon and for the tracker feed
 (v4) it consumes. When this file and the code disagree, the code wins — fix
 the doc in the same change.
@@ -1030,8 +1031,8 @@ Carried over from the sniper's house style:
 | `Core/settings.lua` | `Settings.defaults()`, `coerce(saved)`, `coerceCharacter(saved)`, the per-line and switch setters, `setCoins(settings, on)`, `applyPreset(settings, name)`. |
 | `Core/format.lua` | `Format.money`, `moneySigned`, `percent`, `percentBp`, `signedPercentBp`, `count`, `rate`, `age`, `days`, `supplyDays`; `COLORS` (the §7.5.4 table as escape strings), `PREFIX`, `colorize(name, text)`; the tiers `ageTier(seconds)` (muted, warn, hot, stale at 2 h, 12 h, 24 h), `rateTier(fraction)` (good at 0.5 and up, warn at 0.2 and up, else bad) and `trendTier(bp)`; `ageColor(seconds)` is the house color of an age's tier, with `stale` in `bad` — the one table the login line, the tooltip header and `/amdb status` read. `setCoinIcons(renderer)` installs a coin renderer (`fun(copper) -> string`, handed the whole non-negative amount) that `money` and `moneySigned` go through while it is set, or clears it with nil; the core never reaches for the client's `GetMoneyString` itself, and a renderer that raises or answers anything but a string is passed over for that call. |
 | `Core/resolve.lua` | `Resolve.item(value)`, `Resolve.species(value)` and `Resolve.resolve(value) -> kind, id` from a number, a hyperlink or an `item:` / `battlepet:` string. |
-| `Core/tooltip_lines.lua` | `TooltipLines.build(record, context) -> AmdbTipRow[]`, the pure row builder of §7.6. A row is `left`, `right` (nil: a single line) and, for a sparkline, `bars`. The context carries the ages, the other markets' records, the collapse and Shift flags, the settings and `extraRows` — rows a contributor built (§7.12), placed after the `Crafting` line at the standard level and before the detail footer, and never for a collapsed owner; the builder reads no clock. |
-| `Core/anchor.lua` | `Anchor.side(ownerLeft, ownerRight, frameWidth, screenRight) -> "right" | "left"`, the pure side decision of §7.5.3; anything that is not four finite numbers answers the default side. `Anchor.point(side)` is the `SetPoint` arguments; `GAP` 8, `TOP_OFFSET` 10. |
+| `Core/tooltip_lines.lua` | `TooltipLines.build(record, context) -> AmdbTipRow[]`, the pure row builder of §7.6: the primary frame's rows alone. A row is `left`, `right` (nil: a single line) and, for a sparkline, `bars`. The context carries the ages, the other markets' records, the collapse and Shift flags and the settings; the builder reads no clock. A contributor's rows (§7.12) are not among them: they fill a section frame of their own under the primary (§7.5.3). |
+| `Core/anchor.lua` | `Anchor.side(ownerLeft, ownerRight, frameWidth, screenRight) -> "right" | "left"`, the pure side decision of §7.5.3; anything that is not four finite numbers answers the default side. `Anchor.point(side)` is the `SetPoint` arguments; `GAP` 8, `TOP_OFFSET` 10. `Anchor.fit(heights, roomBelow, roomAbove) -> direction, count` is the stack decision: below the primary, else above it, else as many as fit on the side with more room — the first the nearest, the farthest left out, a room below that cannot be read the default. `Anchor.stackPoint(side, direction)` is its `SetPoint` arguments; `STACK_GAP` 4. |
 | `Core/panel_rows.lua` | `PanelRows.build(context) -> AmdbPanelRow[]`, the row model of the options panel (§7.8): the master switch, a button per preset, one checkbox per optional line, then Shift detail and the coin icons under a title, the primary-market picker under another, and the status line, each with its label and its hover help. `PanelRows.height(rows)` is the height the frame needs. Pure: the settings, the markets and the status line arrive in the context. |
 | `Core/reagents/*` | The reagents subsystem of §7.12, loaded as one block: `service` (the ports, the set shape, `Reagents.new(deps)` and the resolver chain), `feed_names` and `book_source` (the pure source and resolver over §5.12 and §5.13), `tooltip_source` (the recipe-tooltip parser) and `rows`. Nothing outside §7.12 imports it.
 
@@ -1132,18 +1133,23 @@ and a `fallbacks` table with one sentence per optional entry:
 | Required events | `ADDON_LOADED`, `PLAYER_LOGIN` |
 | Optional globals | `TooltipDataProcessor`, `Enum`, `ItemRefTooltip`, `issecretvalue`, `IsShiftKeyDown`, `IsControlKeyDown`, `Settings`, `MenuUtil`, `GetMoneyString`, `print` |
 | Optional events | `MODIFIER_STATE_CHANGED`, `PLAYER_LOGOUT` |
-| Authored | `SLASH_AMDB1`, `SLASH_AMDB2`, the namespace table `AuctiMoggerDatabase`, the attached frame `AuctiMoggerDatabaseTip` (a named frame: the client creates its global, and those of its font strings) |
+| Authored | `SLASH_AMDB1`, `SLASH_AMDB2`, the namespace table `AuctiMoggerDatabase`, the primary frame `AuctiMoggerDatabaseTip` and the section frames `AuctiMoggerDatabaseSection1` and `AuctiMoggerDatabaseSection2` (named frames: the client creates their globals, and those of their font strings) |
 
 No `C_AuctionHouse` function appears anywhere, not even in a string.
 
-**`Adapters/extra_tip.lua`** — the attached frame, `A.ExtraTip.new()`.
+**`Adapters/extra_tip.lua`** — one attached frame, `A.ExtraTip.new(name, clamped)`.
 
-- One `GameTooltip` created with `CreateFrame("GameTooltip",
-  "AuctiMoggerDatabaseTip", UIParent, "GameTooltipTemplate")`, stratum
-  `TOOLTIP`, `SetClampedToScreen(true)`. It has no owner until it is shown.
-- `ExtraTip.new()`, `:show(owner, rows)`, `:place(owner)`, `:hide()`,
-  `:isShown()`. Every show starts by hiding, sets its owner and then clears
-  the lines: nothing of the previous tooltip lingers.
+- One `GameTooltip` created with `CreateFrame("GameTooltip", name, UIParent,
+  "GameTooltipTemplate")`, stratum `TOOLTIP`: the column's primary under
+  `AuctiMoggerDatabaseTip`, clamped to the screen; a section under
+  `AuctiMoggerDatabaseSection<n>`, not clamped, since the column's fit decides
+  where it goes (§7.5.3). It has no owner until it is shown.
+- `ExtraTip.new(name, clamped)`, `:show(owner, rows)`, `:place(owner, width)
+  -> side`, `:stack(previous, point, relativePoint, offsetY)`, `:hide()`,
+  `:isShown()`, and the reads `:width()`, `:height()`, `:top()`, `:bottom()`
+  and `ExtraTip.measure(object, method)`, all in pixels. Every show starts by
+  hiding, sets its owner and then clears the lines: nothing of the previous
+  tooltip lingers.
 - The owner is the tooltip the frame attaches to, and it is set on every
   show (`SetOwner(owner, "ANCHOR_NONE")`, before the lines and the `Show`).
   That is how the default UI shows a `GameTooltip`: its comparison tooltips,
@@ -1160,18 +1166,32 @@ No `C_AuctionHouse` function appears anywhere, not even in a string.
   cannot be read is missing, and a missing number leaves the frame on its
   default side.
 - Positioning (§7.5.3) happens inside `show` and again through `place`,
-  which the tooltip adapter calls when the owner is shown or resized: the
-  hook runs before the owner's own `Show`, so the first placement reads the
-  edges the owner had before it was laid out.
+  which the column calls when the owner is shown or resized: the hook ran
+  before the owner's own `Show`, so the first placement reads the edges the
+  owner had before it was laid out. A column hands `place` the width to decide
+  by, its widest frame's, and reads the side back.
+
+**`Adapters/tip_column.lua`** — the column, `A.TipColumn.new()`: the frames
+of one tooltip shown, placed and hidden as one (§7.5.3). The primary, with
+the market rows, is created with the column; a section's frame — one per part
+a contributor built (§7.12) — the first time it is needed, and kept.
+`MAX_SECTIONS` is 2, the two named frames the manifest lists. `show(owner,
+parts)` renders every part into its frame; `place(owner)` decides the side
+once, from the widest frame, and stacks the sections by `Anchor.fit` over the
+heights they now have, each on the frame before it by a live anchor: a
+section beyond the fit comes down, and one that fits again on a later `place`
+is rendered anew from its part. `hide()` takes every frame down.
 
 **`Adapters/tooltip.lua`** — hooks, lifecycle, Shift and Ctrl, re-entrancy guard
-(§7.5). `Tooltip.new({ store, settings, say })` creates the attached frame
-and hooks nothing; `register()` installs the hooks once and answers the path
-in use (`processor`, `script` or `none`, kept in `path` for `/amdb status`).
-`onTooltip(owner, data)` is the hook entry, `onModifier(key)` the Shift
-rebuild and the entry of a Ctrl key, which `onControl` answers by hiding the
-frame or restoring it; `setEnabled` / `isEnabled` the master switch, `hide` /
-`isShown` the frame's state.
+(§7.5). `Tooltip.new({ store, settings, say })` creates the column and hooks
+nothing; `register()` installs the hooks once and answers the path in use
+(`processor`, `script` or `none`, kept in `path` for `/amdb status`).
+`onTooltip(owner, data)` is the hook entry: it builds the primary's rows and,
+when a contributor answers, a part for a section frame (`sectionRows`, never
+for a collapsed owner), and displays them as one pending. `onModifier(key)` is
+the Shift rebuild and the entry of a Ctrl key, which `onControl` answers by
+hiding the column or restoring it; `setEnabled` / `isEnabled` the master
+switch, `hide` / `isShown` the column's state.
 
 **`Adapters/options.lua`** — the `/amdb` slash command (§7.7) and the options
 panel (§7.8). `Options.new({ store, settings, character, tooltip, say,
@@ -1235,12 +1255,14 @@ SavedVariables lifecycle.
 
 #### 7.5.2 Lifecycle
 
-1. Post-call → resolve identity → `Store:record()`. No record: hide the frame.
-   The master switch off, an identity that cannot be read: the frame is
+1. Post-call → resolve identity → `Store:record()`. No record: hide the column.
+   The master switch off, an identity that cannot be read: the column is
    hidden all the same. When a contributor is wired (§7.12), the hook also
    hands it the payload's lines once and keeps what it answers, because the
    Shift rebuild of step 6 runs without a payload.
-2. Build rows with `Core/tooltip_lines.lua` and show the frame at once,
+2. Build rows with `Core/tooltip_lines.lua` for the primary, and a
+   contributor's rows (§7.12) for a section frame of their own — never for a
+   collapsed owner — and show the column at once,
    inside the hook. The owner's own shown state is not consulted: the client
    calls the post-calls before its own `Show` of the owner
    (`TooltipDataHandlerMixin:InternalProcessInfo`) and shows it as soon as
@@ -1251,7 +1273,7 @@ SavedVariables lifecycle.
 4. Hide on the owner's `OnTooltipCleared` and `OnHide` (instance hooks
    installed once at login) and before every re-show. The client re-processes
    a shown tooltip every 0.2 s (`GameTooltip_OnUpdate`): each pass clears it
-   and calls the post-call again, so the frame goes down and up inside one
+   and calls the post-call again, so the column goes down and up inside one
    call, and no frame is rendered without it.
 5. Place again on the owner's `OnShow` and `OnSizeChanged`: the hook ran
    before the owner was laid out (§7.5.3).
@@ -1261,42 +1283,70 @@ SavedVariables lifecycle.
    TSM call it for the final layout: the client's own code
    (`GameTooltipDataMixin:SetWorldCursor`) warns that a tooltip shown by addon
    code taints what it reads back from it.
-7. `MODIFIER_STATE_CHANGED` for Ctrl takes a shown frame down and keeps what
+7. `MODIFIER_STATE_CHANGED` for Ctrl takes a shown column down and keeps what
    it rendered; the release builds it again, at the detail level the keys say
    then, from the kept set. While Ctrl is held, every build — the hook, the
-   client's 0.2 s re-process, a Shift rebuild — keeps the frame down instead
+   client's 0.2 s re-process, a Shift rebuild — keeps the column down instead
    of showing it: a hover under Ctrl shows nothing, and on the processor path
-   the re-process alone restores the frame on release, without the event. The
+   the re-process alone restores the column on release, without the event. The
    key's own state is read (`IsControlKeyDown`), not the event's direction:
    with both Ctrl keys down, the first release changes nothing. The owner's
    clear and hide and the master switch forget the kept display. The owner is
-   not touched, and there is no setting: the frame is only ever deferred,
+   not touched, and there is no setting: the column is only ever deferred,
    never changed.
 8. Rendering is pcall-wrapped behind a busy guard; the first error is reported
-   once, and a render that raised takes the frame down.
+   once, and a render that raised takes the column down.
 
-Taint: the frame is ours and unprotected; every write is cosmetic. The owner is
-only read. Nothing is combat-gated.
+Taint: the frames are ours and unprotected; every write is cosmetic. The owner
+is only read. Nothing is combat-gated.
 
 #### 7.5.3 Anchoring
 
 `Core/anchor.lua` decides the side from four numbers in one coordinate space:
-the owner's left and right edges, the frame's width and the screen's right
-edge. The adapter converts with `GetEffectiveScale()`.
+the owner's left and right edges, the column's width — its widest frame's —
+and the screen's right edge. The adapter converts with `GetEffectiveScale()`.
 
-- Default: frame's top-left at the owner's top-right, 8 px gap.
+- Default: the primary's top-left at the owner's top-right, 8 px gap.
 - If that would cross the screen's right edge: mirror to the owner's left.
-- Vertically the frame's top aligns with the owner's top minus 10 px.
+- Vertically the primary's top aligns with the owner's top minus 10 px.
 
 `Anchor.point` turns the side into those `SetPoint` arguments:
 `TOPLEFT` / `TOPRIGHT` / `+8` / `-10` on the right, `TOPRIGHT` / `TOPLEFT` /
 `-8` / `-10` on the left. The screen's right edge is `UIParent`'s. A number
-that cannot be read leaves the frame on the default side; the frame is
+that cannot be read leaves the frame on the default side; the primary is
 clamped to the screen either way.
 
-The side is decided when the frame is shown and again each time its owner is
+The side is decided when the column is shown and again each time its owner is
 shown or resized: the hook runs before the owner's own `Show`, so the first
 decision reads the edges of the tooltip that was there before.
+
+**The stack.** The section frames follow the primary, one per part a
+contributor built, in registration order, which is the order of priority:
+
+- Below the primary: each section's top edge at the frame before's bottom
+  edge, 4 px apart (`STACK_GAP`), on the same side edge, by a live anchor — an
+  owner that grows after the hook re-stacks the column without a second pass.
+- `Anchor.fit(heights, roomBelow, roomAbove)` decides where: below when
+  everything fits between the primary's bottom and the screen's bottom; above
+  the primary, the first still the nearest, when everything fits between the
+  screen's top and the primary's top and not below; otherwise on the side with
+  more room, as many as fit from the first. Whatever is left out is the
+  farthest from the primary. Each section takes its height and a gap. A room
+  below that cannot be read answers the default, below and all of them — a
+  value that could not be read must not hide a frame — and a room above that
+  cannot be read is no room.
+- A section is not clamped to the screen: the fit decides where it goes, and
+  the client shifting it onto the screen would slide it over the primary. A
+  section beyond the fit comes down; one that fits again when the column is
+  placed again is rendered anew from its part.
+- `Anchor.stackPoint(side, direction)` turns the side and the direction into
+  the `SetPoint` arguments: `TOPLEFT` / `BOTTOMLEFT` / `-4` below on the
+  right, `BOTTOMLEFT` / `TOPLEFT` / `+4` above; the right edges on the left.
+
+A section's height is read right after its `Show()`, as the primary's width
+always was for the side. The anchors are live, so a wrong first read only
+miscounts what fits; the owner's `OnShow` follows the hook at once and the
+fit is taken again there, with the frames as laid out.
 
 #### 7.5.4 Colors
 
@@ -1358,7 +1408,10 @@ spec pins each line for line.
 | Crafting | `craft` on, `craft` present | `money(cost) → ±money(profit)` + dim `(exp. ±money(expectedProfit))`; losses in bad. |
 | Deal | `deal` on, `deal` present | good `#rank · N% under value · score x.xx`. |
 | Other markets | `markets` on | One line per other loaded market that has the item in the same pool: its target id as a muted label; `money(reference)` and, against the primary's reference, a signed percent. |
-| Reagents | `reagents` on, a contributor answered (§7.12) | `money(Σ qty × p05)` over the priced reagents + dim `(p05 cost · N reagents · output money(reference))`; `N of M reagents` when some reagent has no price; the `output` part only when the crafted item's reference is known. Over a fully priced recipe with a known output, ` → ±money(profit)  ±N%` (the return on the cost) comes between, before the auction house's cut (§7.12.7). It sits after `Crafting`. |
+
+A contributor's rows (§7.12.7) are not lines of this frame: a `Reagents` block
+is a section frame of its own under the primary (§7.5.3), one line at the
+standard level, the block under Shift.
 
 Shift-held detail replaces the optional lines with:
 
@@ -1764,7 +1817,7 @@ without `C_Item` gets an index that resolves nothing and starts nothing.
 
 #### 7.12.7 Rows
 
-Standard level, after the `Crafting` line:
+Standard level — the section frame's one line, under the primary (§7.5.3):
 
 ```
  Reagents                   12g 54s → +7g 46s  +59%  (p05 cost · 4 reagents · output 20g)
@@ -1783,7 +1836,7 @@ and the addon does not know the tracker's `crafts.ah_cut_percent`. A profit
 is never written over part of a cost: an unpriced reagent leaves the arrow
 out.
 
-Shift detail, after the span rows and before the footer:
+Shift detail — the section frame's block:
 
 ```
  Reagents (p05)             12g 54s
@@ -1843,8 +1896,9 @@ tooltip off` (the parser alone).
 specs and the two TOC blocks; drop the `contributor` argument and the wiring
 in `bootstrap.lua`; drop the names from the compat lists and the
 `reagents` / `reagentsTooltip` keys with their command and panel lines.
-`Core/tooltip_lines.lua` keeps its `extraRows` seam: it is generic and three
-lines long. The feed's two sections may stay: `Core/market.lua` loads them
+`Adapters/tooltip.lua` keeps its contributor seam (`sectionRows`): it is
+generic and a dozen lines long, and `Adapters/tip_column.lua` is not the
+subsystem's. The feed's two sections may stay: `Core/market.lua` loads them
 and nothing reads them.
 
 **To swap the mechanism:** implement `AmdbReagentSource` — a cache of
@@ -2052,12 +2106,20 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   or answers no string, and clearing it.
 - `tooltip_lines`: one test per line for shown and omitted, Shift detail,
   collapsed owner, each toggle; both samples of §7.6 line for line; `Live p05`
-  under the floor, absent for an older summary, not in the Shift detail; a
-  contributor's rows after `Crafting` and before `Deal` and the other markets,
-  where the craft line stands when the record has none, and before the detail
-  footer.
-- `extra_tip`: creation, the owner set on every show, the rows, placement in
-  pixels and again on demand, secret and unreadable layout, the sparkline.
+  under the floor, absent for an older summary, not in the Shift detail.
+- `extra_tip`: creation (the primary named and clamped, a section named and
+  not), the owner set on every show, the rows, placement in pixels and again
+  on demand, `place` deciding by a given width and answering the side, the
+  reads in pixels, `stack`, secret and unreadable layout, the sparkline.
+- `tip_column`: a frame per part, the primary beside the owner; the sections
+  stacked under it, each on the frame before it; above it when the screen's
+  bottom is near; the farthest down when neither side has room, and back when
+  one has, rendered anew; the side from the widest frame; every frame down
+  together; nothing while down; below and all of it when the screen's edges
+  cannot be read.
+- `anchor`: the side decision and its `SetPoint` arguments; the fit — below,
+  above, the side with more room, none, the edge itself, rooms and heights
+  that cannot be read, no sections — and the stack's `SetPoint` arguments.
 - `market_files`: the golden carrier loaded through a fake `...` and decoded by
   the real decoder; malformed header; unclosed builder; dropped records; the
   report sink; the clock; a version 3 feed in a slot (reported in bad with its
@@ -2120,9 +2182,12 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   out an object; `useLabel` reading `USE_COLON` where present and the literal
   otherwise.
 - `tooltip`: with a contributor, the hook asks it once with the payload's
-  lines and keeps the answer; the Shift rebuild renders the kept answer
-  without asking again; a collapsed owner gets no extra rows; a contributor
-  that raises is reported once and detached; without one, nothing changes.
+  lines and keeps the answer; its rows fill a section frame of their own
+  stacked under the primary, the primary's rows unchanged; the Shift rebuild
+  and the Ctrl release render the kept answer without asking again, the
+  column going down and up as one; a collapsed owner gets no section frame;
+  a contributor that raises is reported once and detached; without one,
+  nothing changes.
 - `settings`, `panel_rows`, `options`: the `reagents` line key in the
   presets and in `lines`; `reagentsTooltip` off unless literally off; the
   new checkbox; `/amdb reagents` and its three forms.
@@ -2158,7 +2223,8 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
 1. Install the addon folder; copy one carrier over `Market1.lua`; add two more
    markets; `/reload`. Check the status line.
 2. Hover: a bag item, a chat link, an auction-house browse row, a commodity
-   row, an item without data, a pet cage, a battle-pet link.
+   row, an item without data, a pet cage, a battle-pet link. A recipe item or a
+   crafted item: the reagent block in a frame of its own under the panel.
 3. Press and release Shift while hovering. Hold Ctrl: the frame goes down and
    comes back on release, at the level Shift says then; with both Ctrl keys
    down, the first release changes nothing. Run `/amdb basic`, `/amdb standard`
@@ -2169,7 +2235,10 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
    `/amdb decode`; `/amdb coins off`.
 4. `/amdb market <id>`: cross-market lines follow.
 5. Hover a bag item during combat: no blocked-action errors.
-6. Narrow the window so the frame flips to the left side.
+6. Narrow the window so the column flips to the left side, sections included.
+   Hover near the screen's bottom with Shift: the sections stack above the
+   panel; where neither side has room, the farthest is left out, and it comes
+   back when the owner moves.
 7. Interface → AddOns → AuctiMogger Database: hover a control for its help;
    toggle a line, a preset, the master switch, Shift detail and the market;
    make the same changes through `/amdb` with the window closed and reopen
@@ -2185,8 +2254,8 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
 9. Hover a recipe item in the auction house (a `Pattern: …`): with Shift the
    `Reagents (p05)` block names every reagent with its latest p05 and `Crafts`
    names the output with its market value; without Shift one `Reagents`
-   line. Hover the output itself: the book's block, beside the `Crafting`
-   line. `/amdb reagents`: the counts; `/amdb reagents tooltip off`: recipe
+   line — either in a frame of its own under the panel. Hover the output
+   itself: the book's block, under the panel. `/amdb reagents`: the counts; `/amdb reagents tooltip off`: recipe
    items show nothing, the output in the book still does; `/amdb reagents
    off`: nothing anywhere. A recipe with a reagent the feed never saw: its
    name without a price, `N of M`. A bag item, a chat link and a mail item:
@@ -2718,6 +2787,41 @@ block: a key that hides the panel altogether while it is held.
   raises nothing the game has taken down.
 - Every §9 gate is green: `addon/scripts/ci_local.sh` (990 tests).
 
+### Batch 12 — the column: the primary and the sections
+
+**Status: implemented; not yet seen in game.** The tooltip's frames split, so
+that a contributor's block is a frame of its own and a second contributor
+can have another without the primary growing: the owner's plan, with the
+choices made planning it — a section is its own box at the standard level
+too, the contributors' registration order is their priority, and a stack
+that fits nowhere leaves its farthest frame out. A standalone section, for
+an item the market has no record of, is the next batch.
+
+- `Adapters/tip_column.lua` shows, places and hides the frames as one: the
+  primary beside the owner as the one frame was, a section frame per
+  contributor part under it, above it when the screen's bottom is near, the
+  farthest down when neither side has room (`Anchor.fit`, §7.5.3). The frames
+  are named — the client's own idiom; the dump of 1.60.1.70790 creates no
+  unnamed `GameTooltip` to verify the other way — the primary clamped, a
+  section not.
+- `Core/tooltip_lines.lua` lost its `extraRows` seam: the builder is the
+  market rows again. The adapter builds a section part instead, never for a
+  collapsed owner — the builder had swallowed the rows there; the adapter
+  had to learn it.
+- Visible: the `Reagents` line stands in a box of its own under the panel at
+  the standard level; under Shift the block is that box. Nothing else moved.
+- The height a section reads right after `Show()` is the one number the fit
+  depends on that no spec can vouch for. The anchors are live, so a wrong
+  first read only miscounts what fits, and the owner's `OnShow` follows the
+  hook at once, where the fit is taken again with the laid-out frames. The
+  screen's edges are the owner's to see (§10, step 6).
+- A `nil` height ended the array early in the first cut — `#{ nil }` is 0 —
+  and the fit, seeing no sections, took the section down; the column now
+  sends `false` for a height it cannot read, and the spec pins it.
+- Every §9 gate is green: `addon/scripts/ci_local.sh` (1011 tests) and the
+  tracker's bundle tests, whose embedded table carries the new file. Addon
+  0.1.4.
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2727,7 +2831,8 @@ block: a key that hides the panel altogether while it is held.
 | Packing bugs would corrupt every number. | Integers only, a printable-only alphabet, a Rust reference decoder, and the golden trio pinned from both languages. |
 | Data goes stale between syncs. | Age is always visible; stale markets are flagged; the sniper's valuation refuses stale evidence (§8). |
 | A market file copied into a git checkout over a tracked slot shows as modified. | Same as today's `feed.lua`; `git checkout` restores the placeholder. Documented in the README. |
-| The attached frame mis-anchors under UI scale. | Side decision is a pure function over effective-scale-corrected numbers; clamped to screen; checked in step 6 of §10. |
+| The attached column mis-anchors under UI scale. | Side decision is a pure function over effective-scale-corrected numbers; the primary is clamped to screen; checked in step 6 of §10. |
+| A section's height read before the client lays its frame out miscounts what fits the screen. | The stack's anchors are live, so the frames stand right whatever the count; the fit is taken again at every `place`, and the owner's `OnShow` follows the hook at once; checked at the screen's edges in step 6 of §10. |
 | Addon code on the Settings window's open or close path can get Log Out and Exit blocked (Mastercraft's finding on Forever). | The canvas frame has no `OnShow`, `OnHide`, `OnRefresh`, `OnCommit` or `OnDefault`; it refreshes on its own `OnUpdate` (§7.8). Checked in step 7 of §10. |
 | A new addon file is never added to the embedded table. | The drift test walks the folder and fails in both directions until it is, and `include_str!` rebuilds the server whenever an embedded file changes (§6.7). |
 | A bad download replaces a working addon file or market. | The tracker verifies each addon download against its manifest hash, and the service verifies each carrier before it replaces a slot; a failure leaves the file as it was (§6.7). |
@@ -2742,7 +2847,7 @@ block: a key that hides the panel altogether while it is held.
 | Two profits on one tooltip read against each other: the `Crafting` line's is after the auction house's cut and at 7-day values, the reagent profit before the cut and at p05. | The reagent profit stands next to its `p05 cost`, so its basis is named; the cut is not the addon's to know, and the README says so (§7.12.7). |
 | The `names` section grows every market by about 190 KB, loaded at every login. | One string per record, indexed once per market on first use; `[export].reagents = false` drops both sections. |
 | The in-game index can request thousands of items. | Throttled batches in the background, once per market per session, and only after the feed's names missed. |
-| The reagent block makes the attached frame tall. | The standard level keeps one line; the block is Shift-only and behind the `reagents` line key. |
+| The reagent block makes the column tall. | The standard level keeps one line, in a box of its own under the primary; the block is Shift-only and behind the `reagents` line key; a stack that fits nowhere leaves its farthest frame out (§7.5.3). |
 | A slot's feed predates the two sections (a tracker not yet redeployed): the book answers nothing and every recipe name falls to the client index. | The index is the designed fallback, and `/amdb reagents` says `0 names · 0 recipes` so the cause reads at once; redeploy the tracker and resync (§11, batch 11). |
 
 ## 13. Known limitations and later work
@@ -2796,11 +2901,11 @@ block: a key that hides the panel altogether while it is held.
   as 1; a name shared by several items resolves to the lowest id; a client in
   another locale than the catalog's resolves nothing from names. The sum is
   a p05 floor, not a crafting cost.
-- The attached frame only ever shows for an item the primary market has a
-  record for, and the reagent rows ride in that frame: a recipe item never
-  seen on the auction house gets no tooltip, reagents included. Letting a
-  contributor hold the frame up on its own would be a lifecycle change of
-  §7.5.2, left for later.
+- The column only ever shows for an item the primary market has a record of,
+  and the reagent frame rides under the primary: a recipe item never seen on
+  the auction house gets no tooltip, reagents included. A section standing
+  alone — the contributor asked before the record is consulted — is batch
+  13, the next step of the column.
 - A recipe read from a tooltip is valued at one unit per make — the text does
   not say how many it yields — so its profit understates a multiple-output
   recipe; the book's entries know `makes` and scale.

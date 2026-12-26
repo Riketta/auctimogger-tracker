@@ -22,7 +22,14 @@ local OPTIONAL_GLOBALS = {
     "USE_COLON",
 }
 local OPTIONAL_EVENTS = { "MODIFIER_STATE_CHANGED", "PLAYER_LOGOUT", "GET_ITEM_INFO_RECEIVED" }
-local AUTHORED = { "SLASH_AMDB1", "SLASH_AMDB2", "AuctiMoggerDatabase", "AuctiMoggerDatabaseTip" }
+local AUTHORED = {
+    "SLASH_AMDB1",
+    "SLASH_AMDB2",
+    "AuctiMoggerDatabase",
+    "AuctiMoggerDatabaseTip",
+    "AuctiMoggerDatabaseSection1",
+    "AuctiMoggerDatabaseSection2",
+}
 local TIERS = { "requiredGlobals", "requiredEvents", "optionalGlobals", "optionalEvents", "authored" }
 
 -- Spelled in two parts, so that this file never holds the forbidden name either.

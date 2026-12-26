@@ -129,7 +129,6 @@ With the standard preset and every optional line on, the panel reads:
  30-day low                 350g  · 80% of days higher
  30 days                    [ sparkline: 30 bars, lowest daily ask ]
  Crafting                   2100g → +1900g  (exp. +684g)
- Reagents                   310g → +92g 10s  +30%  (p05 cost · 4 reagents · output 402g 10s)
  Deal                       #12 · 38% under value · score 0.71
  forever-eu-pvp-horde       442g 31s  +10%
  forever-eu-pvp-blackwater  382g  -5%
@@ -138,6 +137,17 @@ With the standard preset and every optional line on, the panel reads:
 The panel sits to the right of the game's tooltip and flips to its left when
 the screen's edge is near. A line without data is left out, and a tooltip the
 client reports as collapsed shows the three bold lines only.
+
+A block of its own sits under the panel — on a recipe item or a crafted item,
+the [Reagents](#reagents) summary, one line at the standard level:
+
+```
+ Reagents                   310g → +92g 10s  +30%  (p05 cost · 4 reagents · output 402g 10s)
+```
+
+Blocks follow the panel to whichever side it takes; when the screen's bottom
+is near they stack above it instead, and a block that fits nowhere is left
+out, the lowest first, until the owner moves.
 
 | Line | Meaning |
 |---|---|
@@ -152,7 +162,6 @@ client reports as collapsed shows the three bold lines only.
 | 30-day low | The lowest ask of the previous 30 days, and on how many of those days the lowest ask was higher than today's floor. |
 | 30 days | The lowest daily ask of the previous 30 days, oldest first. |
 | Crafting | What one make costs in reagents, the profit at the market value after the auction house cut, and that profit times the sale rate. Losses in red. |
-| Reagents | The same make's reagents, each at its **latest p05** — the sniping level, as `Live p05` above — summed; then, once every reagent is priced, the profit of selling the output at its market value, as an amount and as the percent returned on the cost. Shown on a recipe item and on an item the tracker's recipe book crafts; see [Reagents](#reagents). |
 | Deal | For a live deal: its rank among the category's deals, how far under the market value it is, and its score. |
 | Other markets | One line per other loaded market that has the item: its market value and the difference against the primary's. |
 
@@ -230,8 +239,9 @@ priced. Hold **Shift** for one line per reagent:
 out for a single unit. A recipe that yields more than one shows `×N` after
 the output and counts it in the profit.
 
-The line is one of the optional lines: `/amdb reagents on|off`, the panel's
-`Reagents` box, the presets and `/amdb lines` all reach it. The tooltip
+The block is one of the optional lines: `/amdb reagents on|off`, the panel's
+`Reagents` box, the presets and `/amdb lines` all reach it — in a frame of its
+own under the panel, with **Shift** its full block. The tooltip
 reading has its own switch, `/amdb reagents tooltip on|off` (the panel's
 **Parse recipe tooltips** box): off, the book still answers and a recipe
 item shows nothing. `/amdb reagents` alone prints the state — the two

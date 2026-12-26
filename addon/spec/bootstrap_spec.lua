@@ -61,6 +61,7 @@ local FILES = {
     "Adapters/compat.lua",
     "Adapters/reagents_game.lua",
     "Adapters/extra_tip.lua",
+    "Adapters/tip_column.lua",
     "Adapters/tooltip.lua",
     "Adapters/options.lua",
     "Adapters/public_api.lua",
@@ -351,7 +352,7 @@ describe("bootstrap", function()
         assert.is_table(A.options)
         assert.equals("function", type(rawget(_G, "SlashCmdList").AMDB))
         -- The frame the adapter created is the one CreateFrame handed out.
-        assert.equals(tipFrame, A.tooltip.tip.tip)
+        assert.equals(tipFrame, A.tooltip.column.frames[1].tip)
         assert.same(CREATED_AT_LOGIN, created)
         -- A second login builds nothing twice.
         fire("PLAYER_LOGIN")

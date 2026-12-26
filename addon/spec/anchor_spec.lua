@@ -14,9 +14,10 @@ describe("Anchor", function()
         assert.equals(namespace.Core.Anchor, module)
     end)
 
-    it("keeps the gap and the vertical offset of SPEC 7.5.3", function()
+    it("keeps the gap and the vertical offset of SPEC 7.5.3, and the stack gap", function()
         assert.equals(8, Anchor.GAP)
         assert.equals(10, Anchor.TOP_OFFSET)
+        assert.equals(4, Anchor.STACK_GAP)
     end)
 end)
 
@@ -55,6 +56,72 @@ describe("Anchor.side", function()
         assert.equals("right", Anchor.side(400, 600, 0 / 0, 1920))
         assert.equals("right", Anchor.side(400, 600, math.huge, 1920))
         assert.equals("right", Anchor.side("400", 600, 200, 1920))
+    end)
+end)
+
+describe("Anchor.fit", function()
+    it("stacks everything below when it all fits below", function()
+        -- 100 + 4 and 50 + 4: 158 of the 300 below.
+        assert.same({ "below", 2 }, { Anchor.fit({ 100, 50 }, 300, 0) })
+    end)
+
+    it("counts each frame's height and its gap, so a run ending on the edge itself fits", function()
+        assert.same({ "below", 2 }, { Anchor.fit({ 100, 50 }, 158, 0) })
+        assert.same({ "above", 2 }, { Anchor.fit({ 100, 50 }, 157, 158) })
+    end)
+
+    it("stacks everything above when nothing fits below but everything above", function()
+        assert.same({ "above", 2 }, { Anchor.fit({ 100, 50 }, 0, 300) })
+    end)
+
+    it("keeps the side with more room and the first frames: the farthest are left out", function()
+        -- Below fits one; above none.
+        assert.same({ "below", 1 }, { Anchor.fit({ 100, 50 }, 150, 10) })
+        -- One on each side: below, the default.
+        assert.same({ "below", 1 }, { Anchor.fit({ 100, 50 }, 104, 104) })
+        -- Below none, above two of three: above, two.
+        assert.same({ "above", 2 }, { Anchor.fit({ 100, 50, 40 }, 10, 200) })
+    end)
+
+    it("shows none when neither side has room", function()
+        assert.same({ "below", 0 }, { Anchor.fit({ 100, 50 }, 0, 0) })
+        assert.same({ "below", 0 }, { Anchor.fit({ 100, 50 }, -20, -20) })
+    end)
+
+    it("answers below and everything when the room below cannot be read, and no room above when that cannot", function()
+        assert.same({ "below", 2 }, { Anchor.fit({ 100, 50 }, nil, 300) })
+        assert.same({ "below", 2 }, { Anchor.fit({ 100, 50 }, 0 / 0, 300) })
+        assert.same({ "below", 1 }, { Anchor.fit({ 100, 50 }, 104, nil) })
+        assert.same({ "below", 1 }, { Anchor.fit({ 100, 50 }, 104, "lots") })
+    end)
+
+    it("reads a height that is not a finite number as its gap alone", function()
+        assert.same({ "below", 2 }, { Anchor.fit({ nil, "tall" }, 8, 0) })
+        assert.same({ "below", 2 }, { Anchor.fit({ false, false }, 8, 0) })
+        assert.same({ "below", 2 }, { Anchor.fit({ -5, 0 / 0 }, 8, 0) })
+    end)
+
+    it("answers below and nothing for no sections", function()
+        assert.same({ "below", 0 }, { Anchor.fit({}, 0, 0) })
+        assert.same({ "below", 0 }, { Anchor.fit({}, nil, nil) })
+    end)
+end)
+
+describe("Anchor.stackPoint", function()
+    it("puts a section's top edge a gap under the frame before it, on the same side edge", function()
+        assert.same({ "TOPLEFT", "BOTTOMLEFT", -4 }, { Anchor.stackPoint("right", "below") })
+        assert.same({ "TOPRIGHT", "BOTTOMRIGHT", -4 }, { Anchor.stackPoint("left", "below") })
+    end)
+
+    it("puts a section's bottom edge a gap over the frame before it when the column stacks above", function()
+        assert.same({ "BOTTOMLEFT", "TOPLEFT", 4 }, { Anchor.stackPoint("right", "above") })
+        assert.same({ "BOTTOMRIGHT", "TOPRIGHT", 4 }, { Anchor.stackPoint("left", "above") })
+    end)
+
+    it("treats a side or a direction it does not know as right and below", function()
+        ---@type any
+        local side, direction = "sideways", "upwards"
+        assert.same({ "TOPLEFT", "BOTTOMLEFT", -4 }, { Anchor.stackPoint(side, direction) })
     end)
 end)
 

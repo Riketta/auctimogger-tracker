@@ -2,7 +2,7 @@
 ## Title: AuctiMogger Database
 ## Notes: Auction house market database with detailed item tooltips.|n|cffff7d0a/amdb|r for options.
 ## Author: Riketta
-## Version: 0.1.3
+## Version: 0.1.4
 ## Category: Auctions
 ## SavedVariables: AuctiMoggerDatabaseSettings
 ## SavedVariablesPerCharacter: AuctiMoggerDatabaseCharacter
@@ -40,6 +40,7 @@ Market6.lua
 Adapters/compat.lua
 Adapters/reagents_game.lua
 Adapters/extra_tip.lua
+Adapters/tip_column.lua
 Adapters/tooltip.lua
 Adapters/options.lua
 Adapters/public_api.lua
