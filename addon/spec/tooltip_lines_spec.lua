@@ -309,7 +309,7 @@ local STANDARD = {
     "Last listed | today",
     "30-day low | 350g" .. DIM .. "  · 80% of days higher" .. RESET,
     "30 days | [30 bars]",
-    "Crafting | 2100g → +1900g" .. DIM .. "  (exp. " .. RESET .. "+684g" .. DIM .. ")" .. RESET,
+    "Crafting | 2100g -> +1900g" .. DIM .. "  (exp. " .. RESET .. "+684g" .. DIM .. ")" .. RESET,
     "Deal | " .. GOOD .. "#12 · 38% under value · score 0.71" .. RESET,
     MUTED .. HORDE .. RESET .. " | 442g 31s  +10%",
     MUTED .. BLACKWATER .. RESET .. " | 382g  -5%",
@@ -711,7 +711,7 @@ describe("the optional lines", function()
 
     it("Crafting: the cost, the result and the expected result", function()
         assert.equals(
-            "Crafting | 2100g → +1900g" .. DIM .. "  (exp. " .. RESET .. "+684g" .. DIM .. ")" .. RESET,
+            "Crafting | 2100g -> +1900g" .. DIM .. "  (exp. " .. RESET .. "+684g" .. DIM .. ")" .. RESET,
             text(standard()[11])
         )
     end)
@@ -722,7 +722,7 @@ describe("the optional lines", function()
             craft = { cost = 400000, profit = -125000, expectedProfit = -25000 },
         })
         assert.equals(
-            "Crafting | 40g → "
+            "Crafting | 40g -> "
                 .. BAD
                 .. "-12g 50s"
                 .. RESET

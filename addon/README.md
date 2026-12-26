@@ -128,7 +128,7 @@ With the standard preset and every optional line on, the panel reads:
  Last listed                today
  30-day low                 350g  · 80% of days higher
  30 days                    [ sparkline: 30 bars, lowest daily ask ]
- Crafting                   2100g → +1900g  (exp. +684g)
+ Crafting                   2100g -> +1900g  (exp. +684g)
  Deal                       #12 · 38% under value · score 0.71
  forever-eu-pvp-horde       442g 31s  +10%
  forever-eu-pvp-blackwater  382g  -5%
@@ -144,7 +144,7 @@ item beyond its market rows — on a recipe item or a crafted item the
 one line each at the standard level:
 
 ```
- Reagents                   310g → +92g 10s  +30%  (p05 cost · 4 reagents · output 402g 10s)
+ Reagents                   310g -> +92g 10s  +30%  (p05 cost · 4 reagents · output 402g 10s)
 ```
 
 ```

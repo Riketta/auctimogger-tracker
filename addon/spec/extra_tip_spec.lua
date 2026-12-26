@@ -116,6 +116,17 @@ local function newTipFrame()
         self.textures[#self.textures + 1] = texture
         return texture
     end
+    -- The first line's font strings, as the template names them; a font object
+    -- set on one is recorded.
+    local function newFontString()
+        return {
+            SetFontObject = function(self, font)
+                self.font = font
+            end,
+        }
+    end
+    frame.TextLeft1 = newFontString()
+    frame.TextRight1 = newFontString()
     return frame
 end
 
@@ -243,6 +254,27 @@ describe("ExtraTip", function()
             assert.is_false(frame.clamped)
         end
     )
+
+    it("titles the primary's first line with the template's header font, and takes it off a section's", function()
+        ExtraTip.new(NAME, true)
+        assert.is_nil(frame.textLeft1Font)
+        assert.is_nil(frame.TextLeft1.font, "the primary keeps the header font: its first line is the title")
+        ExtraTip.new("AuctiMoggerDatabaseSection1", false, false)
+        -- The client's SharedNoHeaderTooltipTemplate, from Lua: the two names
+        -- the load reads, and the font objects since the load has run.
+        assert.equals("GameTooltipText", frame.textLeft1Font)
+        assert.equals("GameTooltipText", frame.textRight1Font)
+        assert.equals("GameTooltipText", frame.TextLeft1.font)
+        assert.equals("GameTooltipText", frame.TextRight1.font)
+    end)
+
+    it("raises nothing on a client whose frame has no font strings to untitle", function()
+        ExtraTip.new("AuctiMoggerDatabaseSection1", false, false)
+        frame.TextLeft1 = nil
+        frame.TextRight1 = nil
+        local extra = ExtraTip.new("AuctiMoggerDatabaseSection2", false, false)
+        assert.equals("GameTooltipText", extra.tip.textLeft1Font, "the names are still the template's")
+    end)
 
     it("answers the side it placed the frame on, and decides by a width given for a column", function()
         local extra = ExtraTip.new()

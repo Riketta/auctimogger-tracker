@@ -171,6 +171,7 @@ describe("the tip column", function()
             column:show(owner, parts(2))
             assert.same({ "GameTooltip", "AuctiMoggerDatabaseSection1" }, created[2])
             assert.is_false(frames[2].clamped)
+            assert.equals("GameTooltipText", frames[2].textLeft1Font, "a section's first line in the text font")
             -- Kept: a second show creates nothing.
             column:show(owner, parts(2))
             assert.equals(2, #created)

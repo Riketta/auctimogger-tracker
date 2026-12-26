@@ -121,7 +121,7 @@ describe("Reagents rows", function()
     it("follows the sum with the profit and its percent over the cost once every reagent is priced", function()
         local right = Rows.build(priced(), context(false))[1].right
         assert.equals(
-            money(700050) .. " → " .. signed(299950) .. "  +43%",
+            money(700050) .. " -> " .. signed(299950) .. "  +43%",
             head(right),
             "a gain plain, the Crafting line's manner"
         )
@@ -133,7 +133,7 @@ describe("Reagents rows", function()
         loss.outputReference = 500000
         local right = Rows.build(loss, context(false))[1].right
         assert.equals(
-            money(700050) .. " → " .. BAD .. signed(-200050) .. RESET .. "  " .. BAD .. "-29%" .. RESET,
+            money(700050) .. " -> " .. BAD .. signed(-200050) .. RESET .. "  " .. BAD .. "-29%" .. RESET,
             head(right)
         )
         assert.equals("  (p05 cost · 2 reagents · output " .. money(500000) .. ")", tail(right))
@@ -143,7 +143,7 @@ describe("Reagents rows", function()
         local free = priced()
         free.prices = { [14048] = 0, [14341] = 0 }
         local right = Rows.build(free, context(false))[1].right
-        assert.equals(money(0) .. " → " .. signed(1000000), head(right), "no percent without a cost")
+        assert.equals(money(0) .. " -> " .. signed(1000000), head(right), "no percent without a cost")
         -- The unpriced set: no arrow at all (the first test's text, unchanged).
         assert.is_nil(plain(Rows.build(set(), context(false))[1].right):find("→", 1, true))
     end)
@@ -153,7 +153,7 @@ describe("Reagents rows", function()
         bulk.recipe.makes = 5
         local right = Rows.build(bulk, context(false))[1].right
         -- 5 × 100g − 70g 50c = 429g 99s 50c, over 70g 50c: +614%.
-        assert.equals(money(700050) .. " → " .. signed(4299950) .. "  +614%", head(right))
+        assert.equals(money(700050) .. " -> " .. signed(4299950) .. "  +614%", head(right))
         assert.equals("  (p05 cost · 2 reagents · output " .. money(1000000) .. " ×5)", tail(right))
     end)
 

@@ -1156,8 +1156,11 @@ No `C_AuctionHouse` function appears anywhere, not even in a string.
   "GameTooltipTemplate")`, stratum `TOOLTIP`: the column's primary under
   `AuctiMoggerDatabaseTip`, clamped to the screen; a section under
   `AuctiMoggerDatabaseSection<n>`, not clamped, since the column's fit decides
-  where it goes (§7.5.3). It has no owner until it is shown.
-- `ExtraTip.new(name, clamped)`, `:show(owner, rows)`, `:place(owner, width)
+  where it goes (§7.5.3), and untitled — its first line in the text font, where
+  the template's header font made a section's one line read larger than the
+  panel's in game (§11, the follow-up on the section's header font). It has no
+  owner until it is shown.
+- `ExtraTip.new(name, clamped, titled)`, `:show(owner, rows)`, `:place(owner, width)
   -> side`, `:stack(previous, point, relativePoint, offsetY)`, `:hide()`,
   `:isShown()`, and the reads `:width()`, `:height()`, `:top()`, `:bottom()`
   and `ExtraTip.measure(object, method)`, all in pixels. Every show starts by
@@ -1363,7 +1366,11 @@ contributor built, in registration order, which is the order of priority:
 - A section is not clamped to the screen: the fit decides where it goes, and
   the client shifting it onto the screen would slide it over the primary. A
   section beyond the fit comes down; one that fits again when the column is
-  placed again is rendered anew from its part.
+  placed again is rendered anew from its part. A section is untitled: the
+  template gives a tooltip's first line its header font, which suits the
+  primary's title and made a section's one data line read larger than the
+  panel's, so a section takes the text font there — the client's own
+  `SharedNoHeaderTooltipTemplate`, its two KeyValues, applied from Lua.
 - `Anchor.stackPoint(side, direction)` turns the side and the direction into
   the `SetPoint` arguments: `TOPLEFT` / `BOTTOMLEFT` / `-4` below on the
   right, `BOTTOMLEFT` / `TOPLEFT` / `+4` above; the right edges on the left.
@@ -1407,7 +1414,7 @@ Standard level, every optional line on:
  Last listed                today
  30-day low                 350g  · 80% of days higher
  30 days                    [ sparkline: 30 bars, lowest daily ask ]
- Crafting                   2100g → +1900g  (exp. +684g)
+ Crafting                   2100g -> +1900g  (exp. +684g)
  Deal                       #12 · 38% under value · score 0.71
  forever-eu-pvp-horde       442g 31s  +10%
  forever-eu-pvp-blackwater  382g  -5%
@@ -1430,7 +1437,7 @@ spec pins each line for line.
 | Last listed | `listed` on, `live.daysSinceListed` present | `today`, `1d ago`, `Nd ago`: when the item was last seen listed, which is another question than when it last sold (§5.6). It shows beside `not listed` too: that is where it says most. |
 | 30-day low | `low` on, `low30` known | `money(low30)` + dim `  · N% of days higher` from `lowRank30d`. |
 | Sparkline | `sparkline` on, `lows` present | Caption `30 days`; bars from `lows`. |
-| Crafting | `craft` on, `craft` present | `money(cost) → ±money(profit)` + dim `(exp. ±money(expectedProfit))`; losses in bad. |
+| Crafting | `craft` on, `craft` present | `money(cost) -> ±money(profit)` + dim `(exp. ±money(expectedProfit))`; losses in bad. |
 | Deal | `deal` on, `deal` present | good `#rank · N% under value · score x.xx`. |
 | Other markets | `markets` on | One line per other loaded market that has the item in the same pool: its target id as a muted label; `money(reference)` and, against the primary's reference, a signed percent. |
 
@@ -1852,14 +1859,14 @@ Standard level — the section frame's one line, under the primary (§7.5.3);
 alone under the header when the market has no record of the item:
 
 ```
- Reagents                   12g 54s → +7g 46s  +59%  (p05 cost · 4 reagents · output 20g)
+ Reagents                   12g 54s -> +7g 46s  +59%  (p05 cost · 4 reagents · output 20g)
 ```
 
 `money(Σ qty × p05)` over the priced reagents; the dim part reads `N of M
 reagents` when some are unpriced; `output money(reference)` only when the
 crafted item's reference is known, ` ×N` after it when one make yields more
 than one. Once every reagent is priced and the output is known, the profit
-follows the sum in the `Crafting` line's manner: ` → ±money(profit)  ±N%`,
+follows the sum in the `Crafting` line's manner: ` -> ±money(profit)  ±N%`,
 where `profit = makes × reference − Σ qty × p05` and the percent is the
 return on the cost (`profit ÷ Σ qty × p05`, as the tracker's `/crafts` counts
 its ROI; left out over a cost of zero). A loss reads in bad, a gain plain. It
@@ -2423,7 +2430,9 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
    markets; `/reload`. Check the status line.
 2. Hover: a bag item, a chat link, an auction-house browse row, a commodity
    row, an item without data, a pet cage, a battle-pet link. A recipe item or a
-   crafted item: the reagent block in a frame of its own under the panel.
+   crafted item: the reagent block in a frame of its own under the panel, its
+   line in the panel's font, the arrow between cost and profit an arrow of
+   text.
 3. Press and release Shift while hovering. Hold Ctrl: the frame goes down and
    comes back on release, at the level Shift says then; with both Ctrl keys
    down, the first release changes nothing. Run `/amdb basic`, `/amdb standard`
@@ -2962,7 +2971,7 @@ showed: the profit as an amount and as a percent, at both levels.
   cost, as the tracker's `/crafts` counts its ROI. It shows only over a
   fully priced recipe with a known output — never over part of a cost — and
   the percent only over a cost above zero. Losses in bad, gains plain: the
-  `Crafting` line's manner, whose `cost → profit` shape the standard line now
+  `Crafting` line's manner, whose `cost -> profit` shape the standard line now
   shares (§7.12.7).
 - It is before the auction house's cut, which the addon cannot know; the
   `Crafting` line's profit is after it. Said in the README and in §12.
@@ -3080,6 +3089,29 @@ level, registered after the reagents (§7.13).
   tracker's bundle tests, whose embedded table carries the moves and the new
   files.
 
+### Follow-up — the section's header font, and the arrow
+
+**Status: implemented; the font fix not yet seen in game.** The column's
+first in-game sight (batch 12, a recipe's one-line section under the panel):
+the line read larger than the panel's, and the arrow between cost and profit
+was a box.
+
+- The font: `GameTooltipTemplate` gives a tooltip's first line the header
+  font — `SharedTooltip_OnLoad` sets `TextLeft1` by the frame's `textLeft1Font`,
+  which the base template leaves at the header and the client's
+  `SharedNoHeaderTooltipTemplate` overrides to `GameTooltipText` with two
+  KeyValues (`Blizzard_SharedXML/SharedTooltipTemplates.xml`,
+  `SharedTooltipTemplates.lua`, build 1.60.1.70790). The primary's first line
+  is its title, so the font suits it; a section's one line is data. Sections
+  are now created untitled: the two names set on the frame and the font
+  objects set on `TextLeft1` / `TextRight1`, each under pcall. Not the
+  unification — one frame or two, the first line would have been the header
+  font; two rows were not the answer.
+- The arrow: `→` is not in the Forever tooltip's font. The `Crafting` line and
+  the reagent summary now write `->`, the house rule of §12 being text signs
+  all along.
+- Every §9 gate is green: `addon/scripts/ci_local.sh` (1049 tests).
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -3096,7 +3128,7 @@ level, registered after the reagents (§7.13).
 | A bad download replaces a working addon file or market. | The tracker verifies each addon download against its manifest hash, and the service verifies each carrier before it replaces a slot; a failure leaves the file as it was (§6.7). |
 | Export reads a scan that lags the newest snapshot. | Live group is read from the snapshot directly; scheduler refreshes scans before publishing. |
 | A redeploy keeps the feed volume, so an older tracker's carrier stays on disk until the first cycle. | The feed routes answer 404 for a file that is not of the current feed version (§6.5), and the addon reports a version 3 feed left in a slot (§7.11). |
-| Tooltip font lacks special glyphs on Forever. | Signs are `+` / `-` text; the sparkline is textures. |
+| Tooltip font lacks special glyphs on Forever. | Signs are `+` / `-` / `->` text — the `→` the reagent summary first used rendered as a box, in the first in-game sight of it (§11) — and the sparkline is textures. |
 | A tooltip idiom of our own, where the default UI's is different, fails with no error in game: the attached frame stayed down through a whole session (§11). | The lifecycle follows the default UI's comparison tooltips, LibExtraTip and TSM (§7.5.2), and the first hover in game is run before a tooltip change is called done. |
 | The recipe tooltip's text is one client's: another flavor, locale or server may lay its lines out differently, and retail's carries no reagent line at all. | The parser keys on structure (a `Use:` line followed by a line whose pieces resolve, the first line after the blank for the crafted item), answers nothing when none resolve; it has its own switch; the recipe-book source is exact and independent; another mechanism is one port implementation (§7.12). |
 | The crate tooltip's text is one client's: a locale may spell the dash or the `Use:` label its own way, another list may follow a `Use:` line, or the rows may be laid out differently. | The parser reads both layouts seen (rows inside the `Use:` line, rows as lines after it), keys on `- <qty> <name>` alone, stops at the first other row and answers nothing without a bundle; it has its own line key; the captures of Appendix A are its fixtures (§7.13.4). |

@@ -132,7 +132,7 @@ local function summaryRow(set)
         text = Format.money(sum)
         local profit, bp = profitOf(set)
         if profit ~= nil then
-            text = text .. " → " .. profitText(profit, bp)
+            text = text .. " -> " .. profitText(profit, bp)
         end
         text = text .. dim("  (p05 cost · ") .. table.concat(parts, dim(" · ")) .. dim(")")
     end

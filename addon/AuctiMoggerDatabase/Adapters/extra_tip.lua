@@ -47,6 +47,14 @@ local Anchor = A.Core.Anchor
 ---@field GetName fun(self: AmdbTipFrame): string
 ---@field NumLines fun(self: AmdbTipFrame): number
 ---@field CreateTexture fun(self: AmdbTipFrame, name: nil, layer: string, template: nil): AmdbTipTexture
+---@field TextLeft1 AmdbTipText|nil the first line's left font string: the one the template titles
+---@field TextRight1 AmdbTipText|nil the first line's right font string
+---@field textLeft1Font string|nil the font name the client reads for `TextLeft1` at load (SharedTooltip_OnLoad)
+---@field textRight1Font string|nil the same for `TextRight1`
+
+--- The slice of a font string this file sets a font object on.
+---@class AmdbTipText
+---@field SetFontObject fun(self: AmdbTipText, font: string)
 
 --- The slice of a texture this file draws a sparkline bar with.
 ---@class AmdbTipTexture
@@ -124,6 +132,24 @@ local function scaled(object, method)
     return value * scale
 end
 
+--- Takes the header font off a frame's first line: the two names the client
+--- reads at load (`SharedTooltip_OnLoad` sets `TextLeft1` by `textLeft1Font`)
+--- and the font objects themselves, since the load has already run. The
+--- client's own way is `SharedNoHeaderTooltipTemplate`, two KeyValues of these
+--- names; here from Lua, each under pcall: a client without the font strings
+--- keeps the header font, and nothing raises.
+---@param tip AmdbTipFrame
+local function untitle(tip)
+    tip.textLeft1Font = "GameTooltipText"
+    tip.textRight1Font = "GameTooltipText"
+    for _, key in ipairs({ "TextLeft1", "TextRight1" }) do
+        local fontString = tip[key]
+        if type(fontString) == "table" and type(fontString.SetFontObject) == "function" then
+            pcall(fontString.SetFontObject, fontString, "GameTooltipText")
+        end
+    end
+end
+
 --- The attached frame, and whether it is up.
 ---@class AmdbExtraTip
 ---@field tip AmdbTipFrame the frame
@@ -140,16 +166,25 @@ ExtraTip.FRAME_NAME = "AuctiMoggerDatabaseTip"
 
 --- Creates a frame (SPEC 7.4): a GameTooltip on the tooltip stratum, named
 --- when `name` is given (the primary's name lets a sparkline find its rows),
---- clamped to the screen unless told otherwise. It has no owner until it is
---- shown: the owner is the tooltip it attaches to, set by each show.
+--- clamped to the screen unless told otherwise. A titled frame keeps the
+--- template's header font on its first line, as the client's own tooltips
+--- title theirs; an untitled one - a section - takes the text font there,
+--- the client's `SharedNoHeaderTooltipTemplate` applied from Lua: a section's
+--- one line is data, and in the header font it read larger than the panel's
+--- lines in game. It has no owner until it is shown: the owner is the tooltip
+--- it attaches to, set by each show.
 ---@param name string|nil the frame's name
 ---@param clamped boolean|nil whether the client may shift it onto the screen; true unless false
+---@param titled boolean|nil whether the first line is a title in the header font; true unless false
 ---@return AmdbExtraTip extra
-function ExtraTip.new(name, clamped)
+function ExtraTip.new(name, clamped, titled)
     ---@type AmdbTipFrame
     local tip = CreateFrame("GameTooltip", name, UIParent, "GameTooltipTemplate")
     tip:SetFrameStrata("TOOLTIP")
     tip:SetClampedToScreen(clamped ~= false)
+    if titled == false then
+        untitle(tip)
+    end
     return setmetatable({ tip = tip, bars = {}, shown = false, side = nil }, ExtraTip)
 end
 

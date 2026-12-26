@@ -442,7 +442,7 @@ describe("the reagents contributor", function()
         assert.is_true(plain(right):find("output ", 1, true) ~= nil, "item 25 has a reference value")
         -- The one reagent is priced and the output known: the profit follows,
         -- over five makes (the book's `*5`).
-        assert.is_true(plain(right):find(" → ", 1, true) ~= nil, "the profit after the cost")
+        assert.is_true(plain(right):find(" -> ", 1, true) ~= nil, "the profit after the cost")
         assert.is_true(plain(right):find(" ×5)", 1, true) ~= nil, right)
         assert.same({}, said)
         shift = true

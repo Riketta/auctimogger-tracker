@@ -302,7 +302,7 @@ local function craftRow(record)
         return nil
     end
     local text = Format.money(craft.cost)
-        .. " → "
+        .. " -> "
         .. resultText(craft.profit)
         .. dim("  (exp. ")
         .. resultText(craft.expectedProfit)

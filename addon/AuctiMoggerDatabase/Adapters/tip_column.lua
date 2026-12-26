@@ -9,8 +9,9 @@ local ADDON, A = ...
 -- screen, the first still the nearest; the farthest come down when neither
 -- side has room (Core/anchor.lua). The frames are created once and kept: the
 -- primary named, as its sparkline needs, and clamped to the screen, as the one
--- frame was; a section named after it and not clamped, since the fit, not the
--- client, decides where it goes. Each section follows the frame before it by
+-- frame was; a section named after it, not clamped, since the fit, not the
+-- client, decides where it goes, and untitled, its first line in the text
+-- font like the panel's lines. Each section follows the frame before it by a
 -- a live anchor, so an owner that grows after the hook re-stacks the column
 -- without a second pass.
 --
@@ -57,13 +58,14 @@ function Column.new()
     return setmetatable({ frames = { ExtraTip.new(ExtraTip.FRAME_NAME, true) }, parts = nil, shown = false }, Column)
 end
 
---- The frame that renders part `index`: the primary, or a section's.
+--- The frame that renders part `index`: the primary, or a section's - a
+--- section untitled, so its one line is not in the template's header font.
 ---@param index integer 1-based among the parts
 ---@return AmdbExtraTip frame
 function Column:frame(index)
     local frame = self.frames[index]
     if frame == nil then
-        frame = ExtraTip.new("AuctiMoggerDatabaseSection" .. (index - 1), false)
+        frame = ExtraTip.new("AuctiMoggerDatabaseSection" .. (index - 1), false, false)
         self.frames[index] = frame
     end
     return frame
