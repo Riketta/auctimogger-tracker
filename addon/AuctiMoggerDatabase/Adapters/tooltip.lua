@@ -283,23 +283,27 @@ local function locate(store, target)
 end
 
 --- The record of the same item in every other loaded market, in slot order.
+--- Nothing for a target the primary market has no record of: there is no
+--- primary reference to compare the others against.
 ---@param store AmdbStore
----@param subject AmdbTipSubject the primary market's record
+---@param market AmdbMarket the primary market
+---@param target AmdbTipTarget
+---@param category AmdbCategory the record table the primary's record came from
 ---@return AmdbTipOther[] others
-local function otherMarkets(store, subject)
+local function otherMarkets(store, market, target, category)
     local others = {}
     local markets = store:markets()
     for index = 1, #markets do
-        local market = markets[index]
-        if market ~= subject.market then
+        local other = markets[index]
+        if other ~= market then
             local record
-            if subject.target.kind == "pet" then
-                record = market:petRecord(subject.target.id)
+            if target.kind == "pet" then
+                record = other:petRecord(target.id)
             else
-                record = market:record(subject.target.id, subject.category)
+                record = other:record(target.id, category)
             end
             if record ~= nil then
-                others[#others + 1] = { target = market.target, record = record }
+                others[#others + 1] = { target = other.target, record = record }
             end
         end
     end
@@ -373,24 +377,27 @@ function Tooltip:detailWanted(owner)
     return self.settings.shiftDetail == true and shiftDown() and not answersTrue(owner, "IsTooltipCollapsed")
 end
 
---- Everything the row builder reads besides the record.
----@param subject AmdbTipSubject
+--- Everything the rows read besides the record. Without a category there is
+--- no record: a section that stands alone reads the market, the level and the
+--- collapse alone.
+---@param market AmdbMarket the primary market
+---@param target AmdbTipTarget
+---@param category AmdbCategory|nil nil when the market has no record of the target
 ---@param owner any
 ---@param shift boolean the detail level to build for
 ---@return AmdbTipContext context
-function Tooltip:context(subject, owner, shift)
-    local market = subject.market
+function Tooltip:context(market, target, category, owner, shift)
     local now = A.clock()
     return {
-        itemID = subject.target.kind == "item" and subject.target.id or nil,
-        speciesID = subject.target.kind == "pet" and subject.target.id or nil,
-        category = subject.category,
+        itemID = target.kind == "item" and target.id or nil,
+        speciesID = target.kind == "pet" and target.id or nil,
+        category = category,
         target = market.target,
         marketAge = market:ageSeconds(now),
         auctionsAge = market:snapshotAge("auctions", now),
         commoditiesAge = market:snapshotAge("commodities", now),
         feedVersion = market.meta.version,
-        others = otherMarkets(self.store, subject),
+        others = category ~= nil and otherMarkets(self.store, market, target, category) or {},
         collapsed = answersTrue(owner, "IsTooltipCollapsed"),
         shift = shift,
         settings = self.settings,
@@ -423,30 +430,46 @@ function Tooltip:resolveReagents(owner, target, data)
     return set
 end
 
---- Builds the rows for a target the primary market has, and displays them at
---- once (SPEC 7.5.2). `data` is the processor's payload at the hook, where the
---- contributor is asked; a rebuild (Shift, or Ctrl released) passes the set it
---- answered instead. While Ctrl is held the frame stays down and the display
---- is kept, whatever asked for it: the hook, the client's re-process, a Shift
---- rebuild. So a release restores the frame on the processor path even without
---- the modifier event, and a hover under Ctrl shows nothing.
+--- Builds the column's parts for a target and displays them at once (SPEC
+--- 7.5.2). The contributor is asked first, whatever the market holds: an item
+--- the primary market has no record of gets its section alone, under the
+--- header, in the primary frame — a bind-on-pickup recipe, say — and nothing
+--- at all without one. With a record, the primary's rows come from
+--- `Core/tooltip_lines.lua` and a section is a frame of its own. `data` is the
+--- processor's payload at the hook; a rebuild (Shift, or Ctrl released) passes
+--- the set the contributor answered instead. While Ctrl is held the column
+--- stays down and the display is kept, whatever asked for it: the hook, the
+--- client's re-process, a Shift rebuild. So a release restores the column on
+--- the processor path even without the modifier event, and a hover under Ctrl
+--- shows nothing.
 ---@param owner any
 ---@param target AmdbTipTarget
 ---@param data any the processor's payload, or nil on the script path and on a rebuild
 ---@param kept AmdbReagentSet|nil the set answered at the hook, on a rebuild
 function Tooltip:prepare(owner, target, data, kept)
-    local subject = locate(self.store, target)
-    if subject == nil then
+    local market = self.store:primary()
+    if market == nil then
         self:hide()
         return
     end
+    local subject = locate(self.store, target)
     local set = kept ~= nil and kept or self:resolveReagents(owner, target, data)
     local shift = self:detailWanted(owner)
-    local context = self:context(subject, owner, shift)
-    local parts = { { rows = TooltipLines.build(subject.record, context) } }
+    local category = subject ~= nil and subject.category or nil
+    local context = self:context(market, target, category, owner, shift)
     local section = self:sectionRows(set, context)
-    if section ~= nil then
-        parts[#parts + 1] = { rows = section }
+    local parts = {}
+    if subject ~= nil then
+        parts[1] = { rows = TooltipLines.build(subject.record, context) }
+        if section ~= nil then
+            parts[#parts + 1] = { rows = section }
+        end
+    elseif section ~= nil then
+        parts[1] = { rows = self:alone(section, context) }
+    end
+    if #parts == 0 then
+        self:hide()
+        return
     end
     local pending = { owner = owner, target = target, parts = parts, shift = shift, set = set }
     if ctrlDown() then
@@ -455,6 +478,20 @@ function Tooltip:prepare(owner, target, data, kept)
     end
     self.suppressed = nil
     self:display(pending)
+end
+
+--- The rows of a section that stands alone: the header, then the section's
+--- rows — the primary frame's look, so the frame says whose it is and from
+--- which market the prices come (SPEC 7.5.2).
+---@param section AmdbTipRow[]
+---@param context AmdbTipContext
+---@return AmdbTipRow[] rows
+function Tooltip:alone(section, context)
+    local rows = { TooltipLines.header(context) }
+    for index = 1, #section do
+        rows[#rows + 1] = section[index]
+    end
+    return rows
 end
 
 --- Ctrl held (SPEC 7.5.2 step 7): the frame goes down and `pending` stays

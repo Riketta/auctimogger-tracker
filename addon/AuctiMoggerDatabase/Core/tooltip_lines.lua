@@ -28,6 +28,7 @@ local SUPPLY_SATURATED = 65535
 
 ---@class AmdbTooltipLinesModule
 ---@field build fun(record: AmdbRecord, context: AmdbTipContext): AmdbTipRow[]
+---@field header fun(context: AmdbTipContext): AmdbTipRow
 local TooltipLines = {}
 A.Core.TooltipLines = TooltipLines
 
@@ -42,7 +43,7 @@ A.Core.TooltipLines = TooltipLines
 ---@class AmdbTipContext
 ---@field itemID integer|nil the item id; nil for a battle pet
 ---@field speciesID integer|nil the species id; nil for an item
----@field category AmdbCategory the record table the record was read from
+---@field category AmdbCategory|nil the record table the record was read from; nil when the market has no record of the target (a section alone)
 ---@field target string the primary market's target id
 ---@field marketAge number now minus the market's generatedAt
 ---@field auctionsAge number|nil now minus auctionsAt; nil when the header lacks the stamp
@@ -383,6 +384,15 @@ local function standardRows(record, context)
         addOtherMarkets(record, context, rows)
     end
     return rows
+end
+
+--- The header row (SPEC 7.6): the title in brand, and the market with its
+--- age in the tier color. Published for a section that stands alone (SPEC
+--- 7.5.2), which wears it in place of the primary's rows.
+---@param context AmdbTipContext
+---@return AmdbTipRow row
+function TooltipLines.header(context)
+    return headerRow(context)
 end
 
 ------------------------------------------------------- the lines Shift shows

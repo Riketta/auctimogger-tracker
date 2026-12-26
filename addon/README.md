@@ -147,7 +147,9 @@ the [Reagents](#reagents) summary, one line at the standard level:
 
 Blocks follow the panel to whichever side it takes; when the screen's bottom
 is near they stack above it instead, and a block that fits nowhere is left
-out, the lowest first, until the owner moves.
+out, the lowest first, until the owner moves. An item the market has no
+record of — a bind-on-pickup recipe, say — still gets its block: alone,
+under the header, which names the market and its age.
 
 | Line | Meaning |
 |---|---|
@@ -209,6 +211,9 @@ Two things carry a recipe's reagents, and the addon asks both:
   that line and turns each reagent's *name* into an item id through the market
   file's `names`, then through the client's item cache. A reading is a
   heuristic with a switch of its own, below.
+
+Both answer for an item the auction house never listed as well: the block then
+stands alone, under the header, with no market rows above it.
 
 Every reagent is priced at its **latest p05**: `Live p05`, else the newest
 span's. The sum is labelled a **p05 cost** on purpose — what one make would

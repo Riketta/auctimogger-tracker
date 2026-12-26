@@ -38,7 +38,10 @@ local GOLDEN = Loader.FIXTURES .. "/database_v4.lua"
 local LINK = "|cff1eff00|Hitem:25::::::::120:::::|h[An Item]|h|r"
 
 local DIM = "|cff666e80"
+local MUTED = "|cff99a1b3"
 local RESET = "|r"
+local TITLE = "|cffff7d0aAuctiMogger Database|r"
+local TARGET = "forever-eu-pvp-alliance"
 local FOOTER_25 = DIM .. "25 · item · feed v4" .. RESET
 
 local REAGENT_ROW = { left = "Reagents", right = "p05 cost" }
@@ -457,5 +460,127 @@ describe("the reagents contributor", function()
         })
         assert.equals(4, #section().lines)
         assert.equals(FOOTER_25, frame.lines[#frame.lines][1])
+    end)
+
+    ---------------------------------------------------------- a section alone
+
+    -- The contributor is asked before the record is consulted (SPEC 7.5.2): an
+    -- item the market has no record of gets its section alone, under the
+    -- header, in the primary frame; nothing without an answer.
+    describe("a section alone", function()
+        it("stands in the primary frame, under the header, for an item the market has no record of", function()
+            local contributor, calls = newContributor()
+            local tooltip = tooltipOver(contributor)
+            hover(tooltip, 123456)
+            assert.equals(1, #calls.resolve, "the hook asks before consulting the record")
+            assert.equals(123456, calls.resolve[1][1])
+            assert.equals(1, #frames, "no section frame: the primary frame carries it")
+            assert.is_true(frame.shown)
+            assert.equals(TITLE, frame.lines[1][1])
+            assert.equals(TARGET .. " · " .. MUTED .. "33m" .. RESET, frame.lines[1][2])
+            assert.same({ { "Reagents", "p05 cost" } }, { frame.lines[2] })
+            assert.equals(2, #frame.lines)
+            assert.same({}, said)
+        end)
+
+        it("shows nothing alone without an answer, or without a contributor", function()
+            local silent = {
+                resolve = function()
+                    return nil
+                end,
+                rows = function()
+                    return {}
+                end,
+            }
+            hover(tooltipOver(silent), 123456)
+            assert.is_false(frame.shown)
+            assert.is_false(tooltipOver(nil):isShown())
+        end)
+
+        it("rebuilds the lone block under Shift from the kept set, without asking twice", function()
+            local contributor, calls = newContributor()
+            local tooltip = tooltipOver(contributor)
+            hover(tooltip, 123456)
+            shift = true
+            tooltip:onModifier("LSHIFT")
+            assert.equals(1, #calls.resolve, "the lines are not re-read")
+            assert.equals(2, #calls.rows)
+            assert.is_true(calls.rows[2][2], "built for the detail level")
+            assert.equals(2, #frame.lines, "the header and the block")
+            assert.equals(TITLE, frame.lines[1][1])
+            assert.is_true(frame.shown)
+        end)
+
+        it("goes down and comes back with Ctrl like any column", function()
+            local tooltip = tooltipOver(newContributor())
+            hover(tooltip, 123456)
+            ctrl = true
+            tooltip:onModifier("LCTRL")
+            assert.is_false(frame.shown)
+            ctrl = false
+            tooltip:onModifier("LCTRL")
+            assert.is_true(frame.shown)
+            assert.equals(2, #frame.lines)
+        end)
+
+        it("gets nothing of a collapsed owner", function()
+            gameTooltip.collapsed = true
+            hover(tooltipOver(newContributor()), 123456)
+            assert.is_false(frame.shown)
+            assert.same({}, said)
+        end)
+
+        it("runs the real service over a recipe item the market never listed", function()
+            local R = A.Core.Reagents
+            local market = A.store:primary()
+            local reagents = R.Service.new({
+                sources = {
+                    { source = R.TooltipSource.new({ resolver = R.Service.chain({ R.FeedNames.new() }) }) },
+                },
+                prices = {
+                    latest = function(_, itemID)
+                        local record = market:record(itemID)
+                        if record == nil then
+                            return nil
+                        end
+                        for _, name in ipairs({ "d1", "d7", "d14", "d30" }) do
+                            local block = record.spans[name]
+                            if block ~= nil then
+                                return block.p05
+                            end
+                        end
+                        return nil
+                    end,
+                },
+                recordOf = function(itemID)
+                    return market:record(itemID)
+                end,
+            })
+            tooltipOver(reagents):onTooltip(gameTooltip, {
+                id = 2450,
+                type = "item",
+                lines = {
+                    { leftText = "Recipe: Swiftness Potion" },
+                    { leftText = "" },
+                    { leftText = "Swiftness Potion" },
+                    { leftText = "Use: Teaches you how to make a Swiftness Potion." },
+                    { leftText = "Hardened Stone" },
+                    { leftText = "Requires Alchemy (60)" },
+                },
+            })
+            -- Item 2450 is in no table of the carrier; its one reagent is named
+            -- and priced, its output is not known to the market.
+            assert.is_nil(market:record(2450))
+            assert.is_true(frame.shown)
+            assert.equals(1, #frames)
+            assert.equals(TITLE, frame.lines[1][1])
+            assert.equals("Reagents", frame.lines[2][1])
+            local right = plain(frame.lines[2][2] or "")
+            assert.is_true(right:find("p05 cost · 1 reagent", 1, true) ~= nil, right)
+            assert.is_nil(right:find("output", 1, true), "no output, no profit")
+            assert.is_nil(right:find("→", 1, true), right)
+            assert.equals(2, #frame.lines)
+            assert.same({}, said)
+        end)
     end)
 end)

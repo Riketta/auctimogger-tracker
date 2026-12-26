@@ -11,7 +11,8 @@ reagents subsystem (§7.12) — a recipe's reagents priced at the latest p05 —
 is implemented: the tracker's `names` and `recipes` feed sections (batch 9)
 and the addon island (batch 10); the docs and the in-game pass (batch 11)
 remain, as does the in-game validation of §10, the owner's; the tooltip's
-column of frames (batch 12) is implemented and waits for the same pass. This file is the single
+column of frames (batch 12) and a section standing alone (batch 13) are
+implemented and wait for the same pass. This file is the single
 source of truth for the AuctiMogger Database addon and for the tracker feed
 (v4) it consumes. When this file and the code disagree, the code wins — fix
 the doc in the same change.
@@ -1186,9 +1187,11 @@ is rendered anew from its part. `hide()` takes every frame down.
 (§7.5). `Tooltip.new({ store, settings, say })` creates the column and hooks
 nothing; `register()` installs the hooks once and answers the path in use
 (`processor`, `script` or `none`, kept in `path` for `/amdb status`).
-`onTooltip(owner, data)` is the hook entry: it builds the primary's rows and,
-when a contributor answers, a part for a section frame (`sectionRows`, never
-for a collapsed owner), and displays them as one pending. `onModifier(key)` is
+`onTooltip(owner, data)` is the hook entry: it asks the contributor first,
+whatever the market holds, then builds the primary's rows and a part for a
+section frame (`sectionRows`, never for a collapsed owner) when it answered —
+or, without a record, the section alone under the header (`alone`) — and
+displays the parts as one pending. `onModifier(key)` is
 the Shift rebuild and the entry of a Ctrl key, which `onControl` answers by
 hiding the column or restoring it; `setEnabled` / `isEnabled` the master
 switch, `hide` / `isShown` the column's state.
@@ -1255,11 +1258,14 @@ SavedVariables lifecycle.
 
 #### 7.5.2 Lifecycle
 
-1. Post-call → resolve identity → `Store:record()`. No record: hide the column.
-   The master switch off, an identity that cannot be read: the column is
-   hidden all the same. When a contributor is wired (§7.12), the hook also
-   hands it the payload's lines once and keeps what it answers, because the
-   Shift rebuild of step 6 runs without a payload.
+1. Post-call → resolve identity. The master switch off, or an identity that
+   cannot be read: the column is hidden. When a contributor is wired (§7.12),
+   the hook asks it first, whatever the market holds, and keeps what it
+   answers, because the Shift rebuild of step 6 runs without a payload. Then
+   `Store:record()`: with a record, the primary's rows; without one, the
+   contributor's section stands alone — the header, then its rows, in the
+   primary frame (a bind-on-pickup recipe, an item the auction house never
+   listed); without one and without a section, the column is hidden.
 2. Build rows with `Core/tooltip_lines.lua` for the primary, and a
    contributor's rows (§7.12) for a section frame of their own — never for a
    collapsed owner — and show the column at once,
@@ -1411,7 +1417,9 @@ spec pins each line for line.
 
 A contributor's rows (§7.12.7) are not lines of this frame: a `Reagents` block
 is a section frame of its own under the primary (§7.5.3), one line at the
-standard level, the block under Shift.
+standard level, the block under Shift. Alone — an item the market has no
+record of — the block comes under the header in this frame, with no market
+rows.
 
 Shift-held detail replaces the optional lines with:
 
@@ -1817,7 +1825,8 @@ without `C_Item` gets an index that resolves nothing and starts nothing.
 
 #### 7.12.7 Rows
 
-Standard level — the section frame's one line, under the primary (§7.5.3):
+Standard level — the section frame's one line, under the primary (§7.5.3);
+alone under the header when the market has no record of the item:
 
 ```
  Reagents                   12g 54s → +7g 46s  +59%  (p05 cost · 4 reagents · output 20g)
@@ -2186,8 +2195,11 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
   stacked under the primary, the primary's rows unchanged; the Shift rebuild
   and the Ctrl release render the kept answer without asking again, the
   column going down and up as one; a collapsed owner gets no section frame;
-  a contributor that raises is reported once and detached; without one,
-  nothing changes.
+  an item without a record gets the section alone under the header, in the
+  primary frame — nothing alone without an answer — and the real service
+  over a never-listed recipe item prices its named reagent and shows no
+  output; a contributor that raises is reported once and detached; without
+  one, nothing changes.
 - `settings`, `panel_rows`, `options`: the `reagents` line key in the
   presets and in `lines`; `reagentsTooltip` off unless literally off; the
   new checkbox; `/amdb reagents` and its three forms.
@@ -2255,7 +2267,9 @@ lua addon/scripts/assert_lls_clean.lua ./addon/lls.log
    `Reagents (p05)` block names every reagent with its latest p05 and `Crafts`
    names the output with its market value; without Shift one `Reagents`
    line — either in a frame of its own under the panel. Hover the output
-   itself: the book's block, under the panel. `/amdb reagents`: the counts; `/amdb reagents tooltip off`: recipe
+   itself: the book's block, under the panel. A bind-on-pickup recipe in the
+   bags, or a recipe link in chat the market never listed: the block alone
+   under the header, the market and its age in it. `/amdb reagents`: the counts; `/amdb reagents tooltip off`: recipe
    items show nothing, the output in the book still does; `/amdb reagents
    off`: nothing anywhere. A recipe with a reagent the feed never saw: its
    name without a price, `N of M`. A bag item, a chat link and a mail item:
@@ -2822,6 +2836,29 @@ an item the market has no record of, is the next batch.
   tracker's bundle tests, whose embedded table carries the new file. Addon
   0.1.4.
 
+### Batch 13 — a section alone
+
+**Status: implemented; not yet seen in game.** The second step of the column:
+the contributor is asked before the record is consulted, and an item the
+primary market has no record of gets its section alone — a bind-on-pickup
+recipe, an item the auction house never listed — where before it got
+nothing, reagents included (the §13 limitation this closes).
+
+- The lone section wears the primary's header (`TooltipLines.header`, now
+  published): the title, the market and its age, so the frame says whose it
+  is and where the prices come from. It renders into the primary frame; no
+  section frame, no lead-less stack. Shift rebuilds it from the kept set,
+  Ctrl takes it down and back, a collapsed owner gets nothing — as for any
+  column.
+- The context is built without a record: `category` nil, no other markets
+  (no primary reference to compare against); the reagent rows read the level,
+  the collapse and the settings, none of which needs a record.
+- Broader than personal items, and said so: any hovered item without a
+  record that the parser matches — a chat link to a never-listed recipe —
+  gets the frame. The parser answers nothing without a trigger and a
+  resolving reagent line, so the cost is one string scan per such hover.
+- Every §9 gate is green: `addon/scripts/ci_local.sh` (1017 tests).
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2901,11 +2938,6 @@ an item the market has no record of, is the next batch.
   as 1; a name shared by several items resolves to the lowest id; a client in
   another locale than the catalog's resolves nothing from names. The sum is
   a p05 floor, not a crafting cost.
-- The column only ever shows for an item the primary market has a record of,
-  and the reagent frame rides under the primary: a recipe item never seen on
-  the auction house gets no tooltip, reagents included. A section standing
-  alone — the contributor asked before the record is consulted — is batch
-  13, the next step of the column.
 - A recipe read from a tooltip is valued at one unit per make — the text does
   not say how many it yields — so its profit understates a multiple-output
   recipe; the book's entries know `makes` and scale.
