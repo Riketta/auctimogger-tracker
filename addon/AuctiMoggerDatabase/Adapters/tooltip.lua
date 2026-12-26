@@ -64,19 +64,26 @@ local Column = A.TipColumn
 ---@field target AmdbTipTarget what the owner shows
 ---@field parts AmdbTipPart[] the column's frames, top to bottom: the market rows, then one part per section
 ---@field shift boolean the detail level the rows were built for
----@field set AmdbReagentSet|nil what the contributor answered at the hook (SPEC 7.12); rendered again at the other level
+---@field sets table<integer, any> what each contributor answered at the hook, by index (SPEC 7.12, 7.13); nil where it answered nothing
+
+--- What the tooltip adapter sees of a subsystem that adds a section (SPEC
+--- 7.5.2, 7.12, 7.13): asked for a set at the hook, and for rows at each build.
+--- A set is whatever the contributor answers; the adapter never looks inside it.
+---@class AmdbTipContributor
+---@field resolve fun(self: AmdbTipContributor, itemID: integer|nil, lines: string[]|nil, market: AmdbMarket|nil): any
+---@field rows fun(self: AmdbTipContributor, set: any, context: AmdbTipContext): AmdbTipRow[]|nil
 
 ---@class AmdbTooltipDeps
 ---@field store AmdbStore
 ---@field settings AmdbSettings the live settings, read at call time
 ---@field say fun(text: string, level: AmdbReportLevel) where a render error is reported
----@field contributor AmdbReagentContributor|nil optional (SPEC 7.12): asks for a set at the hook and for rows at each build; absent, nothing changes
+---@field contributors AmdbTipContributor[]|nil optional, in order of priority: each adds a section (SPEC 7.12, 7.13); absent, nothing changes
 
 ---@class AmdbTooltip
 ---@field store AmdbStore
 ---@field settings AmdbSettings
 ---@field say fun(text: string, level: AmdbReportLevel)
----@field contributor AmdbReagentContributor|nil set to nil once it raised (reported once, detached)
+---@field contributors (AmdbTipContributor|false)[] in order of priority; false once one raised (reported once, detached)
 ---@field column AmdbTipColumn the frames
 ---@field path AmdbHookPath the hook path in use; "none" until `register` ran
 ---@field busy boolean a render is running: a re-entrant display is dropped
@@ -317,7 +324,10 @@ function Tooltip.new(deps)
     self.store = deps.store
     self.settings = deps.settings
     self.say = deps.say
-    self.contributor = deps.contributor
+    self.contributors = {}
+    for index = 1, #(deps.contributors or {}) do
+        self.contributors[index] = deps.contributors[index]
+    end
     self.column = Column.new()
     self.path = "none"
     self.busy = false
@@ -404,30 +414,37 @@ function Tooltip:context(market, target, category, owner, shift)
     }
 end
 
---- Asks the contributor for the reagents of a target (SPEC 7.12.3): the
---- owner's lines are read here, at the hook, where the payload is at hand. A
---- battle pet, no market, no contributor: nil. A contributor that raises is
---- reported once and detached for the session.
+--- Asks every contributor for what it has on a target (SPEC 7.5.2, 7.12,
+--- 7.13): the owner's lines are read here, at the hook, where the payload is
+--- at hand. A battle pet, no market: nothing. A contributor that raises is
+--- reported once and detached for the session; its slot answers nothing.
 ---@param owner any
 ---@param target AmdbTipTarget
 ---@param data any the processor's payload, or nil on the script path
----@return AmdbReagentSet|nil set
-function Tooltip:resolveReagents(owner, target, data)
-    local contributor = self.contributor
-    if contributor == nil or target.kind == "pet" then
-        return nil
+---@return table<integer, any> sets by the contributors' index; nil where one answered nothing
+function Tooltip:resolveSections(owner, target, data)
+    local sets = {}
+    if target.kind == "pet" then
+        return sets
     end
     local market = self.store:primary()
     if market == nil then
-        return nil
+        return sets
     end
-    local ok, set = pcall(contributor.resolve, contributor, target.id, linesOf(owner, data), market)
-    if not ok then
-        self:report(set)
-        self.contributor = nil
-        return nil
+    local lines = linesOf(owner, data)
+    for index = 1, #self.contributors do
+        local contributor = self.contributors[index]
+        if contributor then
+            local ok, set = pcall(contributor.resolve, contributor, target.id, lines, market)
+            if not ok then
+                self:report(set)
+                self.contributors[index] = false
+            else
+                sets[index] = set
+            end
+        end
     end
-    return set
+    return sets
 end
 
 --- Builds the column's parts for a target and displays them at once (SPEC
@@ -445,7 +462,7 @@ end
 ---@param owner any
 ---@param target AmdbTipTarget
 ---@param data any the processor's payload, or nil on the script path and on a rebuild
----@param kept AmdbReagentSet|nil the set answered at the hook, on a rebuild
+---@param kept table<integer, any>|nil the sets answered at the hook, on a rebuild
 function Tooltip:prepare(owner, target, data, kept)
     local market = self.store:primary()
     if market == nil then
@@ -453,25 +470,28 @@ function Tooltip:prepare(owner, target, data, kept)
         return
     end
     local subject = locate(self.store, target)
-    local set = kept ~= nil and kept or self:resolveReagents(owner, target, data)
+    local sets = kept ~= nil and kept or self:resolveSections(owner, target, data)
     local shift = self:detailWanted(owner)
     local category = subject ~= nil and subject.category or nil
     local context = self:context(market, target, category, owner, shift)
-    local section = self:sectionRows(set, context)
+    local sections = self:sections(sets, context)
     local parts = {}
     if subject ~= nil then
         parts[1] = { rows = TooltipLines.build(subject.record, context) }
-        if section ~= nil then
-            parts[#parts + 1] = { rows = section }
+        for index = 1, #sections do
+            parts[#parts + 1] = sections[index]
         end
-    elseif section ~= nil then
-        parts[1] = { rows = self:alone(section, context) }
+    elseif #sections > 0 then
+        parts[1] = { rows = self:alone(sections[1].rows, context) }
+        for index = 2, #sections do
+            parts[#parts + 1] = sections[index]
+        end
     end
     if #parts == 0 then
         self:hide()
         return
     end
-    local pending = { owner = owner, target = target, parts = parts, shift = shift, set = set }
+    local pending = { owner = owner, target = target, parts = parts, shift = shift, sets = sets }
     if ctrlDown() then
         self:suppress(pending)
         return
@@ -507,35 +527,46 @@ end
 --- afresh. A build that raised is reported.
 ---@param pending AmdbTipPending
 function Tooltip:rebuild(pending)
-    local ok, err = pcall(self.prepare, self, pending.owner, pending.target, nil, pending.set)
+    local ok, err = pcall(self.prepare, self, pending.owner, pending.target, nil, pending.sets)
     if not ok then
         self:report(err)
     end
 end
 
---- The contributor's rows for a set at the context's level: the rows of a
---- section frame of their own under the primary (SPEC 7.12.7); nil without a
---- contributor, a set or rows, and for a collapsed owner, whose level is the
---- three basics and nothing else. A contributor that raises is reported once
---- and detached for the session.
----@param set AmdbReagentSet|nil
+--- The contributors' parts for their sets at the context's level, in order of
+--- priority: a part is a section frame's rows under the primary (SPEC 7.5.2,
+--- 7.12.7, 7.13.5); a contributor without a set or without rows adds none,
+--- and a collapsed owner gets none. A contributor that raises is reported
+--- once and detached for the session. More parts than the column holds are
+--- left out from the last, reported once.
+---@param sets table<integer, any>
 ---@param context AmdbTipContext
----@return AmdbTipRow[]|nil rows
-function Tooltip:sectionRows(set, context)
-    local contributor = self.contributor
-    if contributor == nil or set == nil or context.collapsed then
-        return nil
+---@return AmdbTipPart[] parts
+function Tooltip:sections(sets, context)
+    local parts = {}
+    if context.collapsed then
+        return parts
     end
-    local ok, rows = pcall(contributor.rows, contributor, set, context)
-    if not ok then
-        self:report(rows)
-        self.contributor = nil
-        return nil
+    for index = 1, #self.contributors do
+        local contributor = self.contributors[index]
+        local set = sets[index]
+        if contributor and set ~= nil then
+            local ok, rows = pcall(contributor.rows, contributor, set, context)
+            if not ok then
+                self:report(rows)
+                self.contributors[index] = false
+            elseif type(rows) == "table" and #rows > 0 then
+                parts[#parts + 1] = { rows = rows }
+            end
+        end
     end
-    if type(rows) ~= "table" or #rows == 0 then
-        return nil
+    if #parts > Column.MAX_SECTIONS then
+        self:report(#parts .. " sections where the column holds " .. Column.MAX_SECTIONS .. ": the last are left out")
+        for index = #parts, Column.MAX_SECTIONS + 1, -1 do
+            parts[index] = nil
+        end
     end
-    return rows
+    return parts
 end
 
 --- Shows the column for `pending` beside its owner. The owner's own shown

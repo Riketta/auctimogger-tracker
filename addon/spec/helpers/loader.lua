@@ -46,8 +46,9 @@ function Loader.carrier(namespace, path)
     return chunk(Loader.ADDON, namespace)
 end
 
---- A fresh namespace with the Core modules loaded, in TOC order: the nine
---- base modules, then the reagents subsystem of SPEC 7.12.
+--- A fresh namespace with the Core modules loaded, in TOC order: the base
+--- modules, then the reagents subsystem of SPEC 7.12 and the crates of SPEC
+--- 7.13.
 ---@return table namespace
 function Loader.core()
     return Loader.load(
@@ -61,11 +62,14 @@ function Loader.core()
         "Core/tooltip_lines.lua",
         "Core/anchor.lua",
         "Core/panel_rows.lua",
+        "Core/feed_names.lua",
         "Core/reagents/rows.lua",
-        "Core/reagents/feed_names.lua",
         "Core/reagents/book_source.lua",
         "Core/reagents/tooltip_source.lua",
-        "Core/reagents/service.lua"
+        "Core/reagents/service.lua",
+        "Core/crates/source.lua",
+        "Core/crates/rows.lua",
+        "Core/crates/service.lua"
     )
 end
 

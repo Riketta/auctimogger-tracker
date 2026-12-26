@@ -11,6 +11,7 @@ local A = Loader.load(
     Loader.namespace(),
     "Core/format.lua",
     "Core/settings.lua",
+    "Core/feed_names.lua",
     "Core/reagents/rows.lua",
     "Core/reagents/service.lua"
 )

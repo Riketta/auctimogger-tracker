@@ -8,8 +8,8 @@
 
 local Loader = require("spec.helpers.loader")
 
-local A = Loader.load(Loader.namespace(), "Core/reagents/feed_names.lua", "Core/reagents/tooltip_source.lua")
-local FeedNames = A.Core.Reagents.FeedNames
+local A = Loader.load(Loader.namespace(), "Core/feed_names.lua", "Core/reagents/tooltip_source.lua")
+local FeedNames = A.Core.FeedNames
 local TooltipSource = A.Core.Reagents.TooltipSource
 
 local NAMES = {

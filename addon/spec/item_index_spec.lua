@@ -1,4 +1,4 @@
--- Specs for Adapters/reagents_game.lua (SPEC 7.12.6): the name resolver over
+-- Specs for Adapters/item_index.lua (SPEC 7.12.6): the name resolver over
 -- the client's item cache, and the client's `Use:` label.
 --
 -- `C_Item.GetItemInfo` is a fake shaped as the client documents it (the
@@ -14,13 +14,8 @@ local Loader = require("spec.helpers.loader")
 
 local STUBS = { "C_Item", "C_Timer", "CreateFrame", "USE_COLON", "issecretvalue" }
 
-local A = Loader.load(
-    Loader.namespace(),
-    "Core/reagents/feed_names.lua",
-    "Core/reagents/service.lua",
-    "Adapters/reagents_game.lua"
-)
-local Game = A.ReagentsGame
+local A = Loader.load(Loader.namespace(), "Core/feed_names.lua", "Core/reagents/service.lua", "Adapters/item_index.lua")
+local Game = A.ItemIndex
 
 ---@type table<integer, string> the ids the fake client holds names for
 local held = {}
@@ -238,7 +233,7 @@ describe("the client item index", function()
     it("chains with the feed's names through the service", function()
         local Service = A.Core.Reagents.Service
         local index = Game.newIndex({ store = {}, batch = 10 })
-        local chain = Service.chain({ A.Core.Reagents.FeedNames.new(), index })
+        local chain = Service.chain({ A.Core.FeedNames.new(), index })
         local alpha = market()
         assert.equals(2, chain:resolve("Second Item", alpha), "the feed's name first")
         assert.is_nil(chain:resolve("Unknown Name", alpha))

@@ -1,9 +1,9 @@
 local _, A = ...
 A.Core = A.Core or {}
-A.Core.Reagents = A.Core.Reagents or {}
 
--- Core/reagents/feed_names.lua - the name resolver over the feed's `names`
--- section (pure Lua, SPEC 7.12.6).
+-- Core/feed_names.lua - the name resolver over the feed's `names` section
+-- (pure Lua, SPEC 7.12.6): a port implementation every contributor that reads
+-- a tooltip's names shares - the reagents' parser and the crates' (SPEC 7.13).
 --
 -- The carrier's `names` section (SPEC 5.12) gives every exported item its
 -- display name, so a name the game shows can be turned back into an item id.
@@ -18,10 +18,35 @@ A.Core.Reagents = A.Core.Reagents or {}
 local FeedNames = {}
 FeedNames.__index = FeedNames
 
+--- A name resolver: a name the game shows, back to an item id (SPEC 7.12.2).
+---@class AmdbNameResolver
+---@field resolve fun(self: AmdbNameResolver, name: string, market: AmdbMarket|nil): integer|nil
+
 ---@class AmdbFeedNamesModule
 ---@field new fun(): AmdbFeedNames
+---@field chain fun(resolvers: AmdbNameResolver[]): AmdbNameResolver
 local Module = {}
-A.Core.Reagents.FeedNames = Module
+A.Core.FeedNames = Module
+
+--- One resolver that asks its members in order and answers the first id
+--- (SPEC 7.12.6): the chain every contributor that reads a tooltip's names
+--- is handed. Builds nothing until asked; the members keep their own caches.
+---@param resolvers AmdbNameResolver[]
+---@return AmdbNameResolver chain
+function Module.chain(resolvers)
+    return {
+        resolve = function(_, name, market)
+            for index = 1, #resolvers do
+                local member = resolvers[index]
+                local id = member:resolve(name, market)
+                if id ~= nil then
+                    return id
+                end
+            end
+            return nil
+        end,
+    }
+end
 
 ---@return AmdbFeedNames resolver
 function Module.new()

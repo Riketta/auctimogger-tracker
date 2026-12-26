@@ -52,14 +52,17 @@ local FILES = {
     "Core/tooltip_lines.lua",
     "Core/anchor.lua",
     "Core/panel_rows.lua",
+    "Core/feed_names.lua",
     "Core/reagents/rows.lua",
-    "Core/reagents/feed_names.lua",
     "Core/reagents/book_source.lua",
     "Core/reagents/tooltip_source.lua",
     "Core/reagents/service.lua",
+    "Core/crates/source.lua",
+    "Core/crates/rows.lua",
+    "Core/crates/service.lua",
     "Adapters/market_files.lua",
     "Adapters/compat.lua",
-    "Adapters/reagents_game.lua",
+    "Adapters/item_index.lua",
     "Adapters/extra_tip.lua",
     "Adapters/tip_column.lua",
     "Adapters/tooltip.lua",
@@ -72,11 +75,11 @@ local FILES = {
 -- with it.
 local REAGENTS_FILES = {
     "Core/reagents/rows.lua",
-    "Core/reagents/feed_names.lua",
+    "Core/feed_names.lua",
     "Core/reagents/book_source.lua",
     "Core/reagents/tooltip_source.lua",
     "Core/reagents/service.lua",
-    "Adapters/reagents_game.lua",
+    "Adapters/item_index.lua",
 }
 
 local MARKET = [[
@@ -111,6 +114,7 @@ local PANEL_CREATED = {
     "CheckButton",
     "Button",
     "Button",
+    "CheckButton",
     "CheckButton",
     "CheckButton",
     "CheckButton",
@@ -362,7 +366,8 @@ describe("bootstrap", function()
     it("wires the reagents subsystem as the tooltip's contributor and the command's index (SPEC 7.12.9)", function()
         local A = boot()
         fire("PLAYER_LOGIN")
-        assert.is_table(A.tooltip.contributor)
+        assert.is_table(A.tooltip.contributors[1], "the reagents")
+        assert.is_table(A.tooltip.contributors[2], "the crates, after them")
         assert.is_table(A.options.reagentsIndex)
         -- Nothing of it created a frame at the login: the index is lazy.
         assert.same(CREATED_AT_LOGIN, created)
@@ -378,7 +383,7 @@ describe("bootstrap", function()
         local A, lines = boot(files)
         fire("PLAYER_LOGIN")
         assert.is_table(A.tooltip)
-        assert.is_nil(A.tooltip.contributor)
+        assert.equals(0, #A.tooltip.contributors, "no chain, no contributors")
         assert.is_nil(A.options.reagentsIndex)
         -- Nothing was said: an absent subsystem is not a failure. The status
         -- line alone reached chat.

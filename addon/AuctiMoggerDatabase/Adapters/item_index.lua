@@ -1,8 +1,9 @@
 local ADDON, A = ...
 
--- Adapters/reagents_game.lua - the game side of the reagents subsystem (SPEC
--- 7.12.6): the name resolver over the client's item cache, and the client's
--- own `Use:` label.
+-- Adapters/item_index.lua - the client's item cache as a name resolver, and
+-- the client's own `Use:` label (SPEC 7.12.6): the game side of every
+-- contributor that reads a tooltip's names - the reagents' parser and the
+-- crates' (SPEC 7.13).
 --
 -- The feed's `names` section answers most names. This index covers the rest:
 -- on the first miss for a market it warms itself to that market's items in the
@@ -19,10 +20,7 @@ local ADDON, A = ...
 -- first in-game pass found the index waiting on it (SPEC 11, batch 11).
 
 -- Wiring invariant of the TOC order, failed loudly rather than at the first call.
-assert(
-    type(A.Core.Reagents) == "table",
-    ADDON .. ": A.Core.Reagents must be set before Adapters/reagents_game.lua loads"
-)
+assert(type(A.Core) == "table", ADDON .. ": A.Core must be set before Adapters/item_index.lua loads")
 
 ---@class AmdbGameIndexDeps
 ---@field store AmdbStore the loaded markets, whose ids are warmed
@@ -44,11 +42,11 @@ assert(
 local Index = {}
 Index.__index = Index
 
----@class AmdbReagentsGameModule
+---@class AmdbItemIndexModule
 ---@field newIndex fun(deps: AmdbGameIndexDeps): AmdbGameIndex
 ---@field useLabel fun(): string|nil the client's `Use:` label, nil when it has none
-local Game = {}
-A.ReagentsGame = Game
+local Items = {}
+A.ItemIndex = Items
 
 local DEFAULT_BATCH = 40
 local DEFAULT_INTERVAL = 0.25
@@ -114,7 +112,7 @@ end
 
 ---@param deps AmdbGameIndexDeps
 ---@return AmdbGameIndex index
-function Game.newIndex(deps)
+function Items.newIndex(deps)
     local batch = deps.batch
     if type(batch) ~= "number" or batch < 1 then
         batch = DEFAULT_BATCH
@@ -276,7 +274,7 @@ end
 --- The client's own `Use:` label, or nil where it has none: the source falls
 --- back to the English spelling.
 ---@return string|nil label
-function Game.useLabel()
+function Items.useLabel()
     local label = USE_COLON
     if type(label) == "string" and #label > 0 then
         return label
@@ -284,4 +282,4 @@ function Game.useLabel()
     return nil
 end
 
-return Game
+return Items

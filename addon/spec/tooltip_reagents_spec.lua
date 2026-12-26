@@ -20,7 +20,7 @@ local FILES = {
     "Core/tooltip_lines.lua",
     "Core/anchor.lua",
     "Core/reagents/rows.lua",
-    "Core/reagents/feed_names.lua",
+    "Core/feed_names.lua",
     "Core/reagents/book_source.lua",
     "Core/reagents/tooltip_source.lua",
     "Core/reagents/service.lua",
@@ -277,7 +277,8 @@ describe("the reagents contributor", function()
             say = function(text, level)
                 said[#said + 1] = { text, level }
             end,
-            contributor = contributor,
+            contributor = nil,
+            contributors = { contributor },
         })
         -- The column's primary frame: the first CreateFrame handed out.
         frame = frames[1]
@@ -391,7 +392,7 @@ describe("the reagents contributor", function()
     it("reports a contributor that raised once, and goes on without it", function()
         local tooltip = tooltipOver(newContributor(true))
         hover(tooltip)
-        assert.is_nil(tooltip.contributor, "detached")
+        assert.is_false(tooltip.contributors[1], "detached")
         hover(tooltip)
         assert.equals(1, #frames, "no section frame")
         assert.equals(1, #said)
@@ -400,7 +401,7 @@ describe("the reagents contributor", function()
     it("changes nothing without a contributor", function()
         local tooltip = tooltipOver(nil)
         hover(tooltip)
-        assert.is_nil(tooltip.contributor)
+        assert.equals(0, #tooltip.contributors)
         -- The standard level, as ever: the sparkline closes it.
         assert.equals("30 days", frame.lines[#frame.lines][1])
         assert.is_nil(rightOf("Reagents"))
@@ -535,7 +536,7 @@ describe("the reagents contributor", function()
             local market = A.store:primary()
             local reagents = R.Service.new({
                 sources = {
-                    { source = R.TooltipSource.new({ resolver = R.Service.chain({ R.FeedNames.new() }) }) },
+                    { source = R.TooltipSource.new({ resolver = R.Service.chain({ A.Core.FeedNames.new() }) }) },
                 },
                 prices = {
                     latest = function(_, itemID)

@@ -138,11 +138,17 @@ The panel sits to the right of the game's tooltip and flips to its left when
 the screen's edge is near. A line without data is left out, and a tooltip the
 client reports as collapsed shows the three bold lines only.
 
-A block of its own sits under the panel — on a recipe item or a crafted item,
-the [Reagents](#reagents) summary, one line at the standard level:
+A block of its own sits under the panel for what the addon can say about an
+item beyond its market rows — on a recipe item or a crafted item the
+[Reagents](#reagents) summary, on a Waylaid Crate the [Crates](#crates) line,
+one line each at the standard level:
 
 ```
  Reagents                   310g → +92g 10s  +30%  (p05 cost · 4 reagents · output 402g 10s)
+```
+
+```
+ Crate                      62g 50s  (20 Thick Leather · cheapest of 2 · p05)
 ```
 
 Blocks follow the panel to whichever side it takes; when the screen's bottom
@@ -254,13 +260,42 @@ switches, the primary market's name and recipe counts, and the size of the
 client's item index, which the addon builds in the background after the
 first name the market file lacked.
 
-Two things to know. The panel only appears for an item the primary market has
-a record for, so a recipe never seen on the auction house gets no reagents
-either. And the tooltip reading is anchored on the game's layout — the
-reagent line is the one above `Requires <profession> (<skill>)` — so it
-shows the reagents by name even before a price resolves (an older market file
-without `names`, or a reagent the market never saw); a tooltip laid out
-another way is passed over, not guessed at.
+Two things to know. The block shows for an item the primary market has no
+record for too — a bind-on-pickup recipe, say: alone, under the panel's
+header, with no market rows above it. And the tooltip reading is anchored on
+the game's layout — the reagent line is the one above `Requires <profession>
+(<skill>)` — so it shows the reagents by name even before a price resolves
+(an older market file without `names`, or a reagent the market never saw); a
+tooltip laid out another way is passed over, not guessed at.
+
+### Crates
+
+A Waylaid Crate is filled with any one of the bundles its tooltip lists —
+`Use: Fill the crate with any bundle from the following list:`, then a row a
+bundle, `- 40 Runecloth`, `- 20 Thick Leather`. The addon reads that list,
+turns each name into an item id the way the reagents do, prices each bundle
+at its **latest p05** times its quantity, and names the cheapest:
+
+```
+ Crate                      62g 50s  (20 Thick Leather · cheapest of 2 · p05)
+```
+
+Hold **Shift** for every bundle, the cheapest's cost in green and the
+cheapest named again:
+
+```
+ Crate bundles (p05)        cheapest  62g 50s
+   40 Runecloth             1g 20s  ×40  48g
+   20 Thick Leather         3g 10s  ×20  62g 50s
+ Cheapest                   20 Thick Leather  62g 50s
+```
+
+Only a bundle the market priced can be the cheapest — one the auction house
+never saw is not for sale; it shows a dim `—` and `N unpriced` on the summary.
+There is no profit: a filled crate binds to you. The block is one of the
+optional lines: `/amdb crates on|off`, the panel's `Crates` box, the presets
+and `/amdb lines` all reach it. It is its own island, like the reagents,
+registered after them, so an item both answer gets a block each (SPEC 7.13).
 
 ## Commands
 
@@ -274,7 +309,7 @@ another way is passed over, not guessed at.
 | `market <target>` | Choose this character's primary market. |
 | `lines` | List the optional lines and their state. |
 | `basic` / `standard` | Presets: the optional lines all off / all on. |
-| `<line> on` / `<line> off` | One optional line: `p05`, `sold`, `lastSale`, `listed`, `low`, `sparkline`, `craft`, `reagents`, `deal`, `markets`. |
+| `<line> on` / `<line> off` | One optional line: `p05`, `sold`, `lastSale`, `listed`, `low`, `sparkline`, `craft`, `reagents`, `crates`, `deal`, `markets`. |
 | `shift on` / `shift off` | Whether Shift shows the detail block. |
 | `coins on` / `coins off` | Prices as coin icons instead of text. |
 | `reagents` | The reagent lines' state: the two switches below, the primary market's name and recipe counts, and the size of the client's item index. |
@@ -289,7 +324,7 @@ and shared across the account; the primary market is per character.
 ## Options panel
 
 Interface → Options → AddOns → AuctiMogger Database: the master switch, the
-presets, one checkbox per optional line (`Reagents` among them), the Shift
+presets, one checkbox per optional line (`Reagents` and `Crates` among them), the Shift
 detail, the coin icons, the **Parse recipe tooltips** switch and the
 primary-market picker. The panel and the command change the same settings
 through the same path, so a change made in one shows in the other without a
@@ -361,11 +396,15 @@ tools/                 gitignored: StyLua and LuaLS, fetched by bootstrap-tools.
 SPEC.md                the contract: the feed format, every module, the test plan
 ```
 
-`Core/reagents/` and `Adapters/reagents_game.lua` are the reagent lines'
-subsystem, built as an island: the core defines the ports, one adapter reads
-the client's item cache, and a single line of `bootstrap.lua` wires it into
-the tooltip. It is switched off by a line key, deleted as a folder and a
-wiring line, and swapped by implementing its source port (SPEC 7.12).
+`Core/reagents/` is the reagent lines' subsystem and `Core/crates/` the crate
+line's, each built as an island: the core defines the ports, and a block of
+`bootstrap.lua` wires each into the tooltip as a contributor — a section
+frame of its own, in registration order. Both read names out of a tooltip
+and share the resolver for it: `Core/feed_names.lua` (the feed's `names`)
+chained to `Adapters/item_index.lua` (the client's item cache), built once
+in `bootstrap.lua` and handed to both. Each island is switched off by a line
+key, deleted as a folder and a wiring block, and swapped by implementing its
+source port (SPEC 7.12, 7.13).
 
 Every gate green before a commit:
 

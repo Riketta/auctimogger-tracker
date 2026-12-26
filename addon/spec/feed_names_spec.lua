@@ -1,12 +1,12 @@
--- Specs for Core/reagents/feed_names.lua (SPEC 7.12.6): the name resolver
+-- Specs for Core/feed_names.lua (SPEC 7.12.6): the name resolver
 -- over the feed's `names` section.
 --
 -- A market here is the least the resolver reads: a `names` table.
 
 local Loader = require("spec.helpers.loader")
 
-local A = Loader.load(Loader.namespace(), "Core/reagents/feed_names.lua")
-local FeedNames = A.Core.Reagents.FeedNames
+local A = Loader.load(Loader.namespace(), "Core/feed_names.lua")
+local FeedNames = A.Core.FeedNames
 
 local MARKET = {
     names = {

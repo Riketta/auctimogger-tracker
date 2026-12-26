@@ -94,6 +94,7 @@ local LINE_TEXT = {
     sparkline = "30-day chart",
     craft = "Crafting",
     reagents = "Reagents",
+    crates = "Crates",
     deal = "Deal",
     markets = "Other markets",
 }
@@ -108,6 +109,7 @@ local LINE_HELP = {
     sparkline = "A bar a day: the lowest ask of each of the last 30 days.",
     craft = "What the reagents cost, and the profit of crafting and selling the item.",
     reagents = "A recipe's reagents, each at its latest p05, and what the craft makes; the full list on Shift.",
+    crates = "A Waylaid Crate's bundles, each at its latest p05: the cheapest named, the list on Shift.",
     deal = "The tracker's deal rank: how far under its value the item is listed.",
     markets = "One line per other loaded market, with that market's price.",
 }

@@ -12,10 +12,12 @@ local ADDON, A = ...
 --                  written back in their clean shape;
 --   PLAYER_LOGIN   the first moment the player can read chat. The tooltip
 --                  adapter, the /amdb command and the options panel are built
---                  here, once: the reagents subsystem (SPEC 7.12) is wired
---                  first, as the tooltip's optional contributor and the
---                  client-cache index /amdb reagents describes; the attached
---                  frame is created and the hooks registered. Then the status
+--                  here, once: the name resolver chain (the feed's names, the
+--                  client's item cache) is built first and handed to every
+--                  contributor that reads a tooltip's names - the reagents
+--                  (SPEC 7.12), then the crates (SPEC 7.13) - and the client-cache
+--                  index /amdb reagents describes; the column's frames are
+--                  created and the hooks registered. Then the status
 --                  line of SPEC 7.11 and every report the slot files recorded
 --                  while they loaded are printed, and the update callbacks
 --                  run, so subscribers see the markets;
@@ -180,48 +182,83 @@ local function latestP05(market, itemID)
     return nil
 end
 
---- The reagents subsystem of SPEC 7.12, wired: the exact book source, then
---- the tooltip parser behind its own switch, over the feed's names chained
---- to the client's item cache. Answers the contributor and the game index, or
---- nil twice when the subsystem is absent or cannot start: the tooltip then
---- is built without a contributor and the status line says why.
----@return table|nil contributor the `AmdbReagentContributor` the tooltip adapter takes
+--- The name resolver chain every contributor that reads a tooltip's names is
+--- handed (SPEC 7.12.6, 7.13.3): the feed's `names` first, the client's item
+--- cache second. Nil twice when a piece is absent: the tooltip then is built
+--- without contributors and the status line says why.
+---@return table|nil chain
 ---@return table|nil gameIndex the client-cache index `/amdb reagents` describes
-local function buildReagents()
+local function buildNames()
     local R = A.Core.Reagents
-    if R == nil or R.Service == nil or A.ReagentsGame == nil then
+    if R == nil or R.Service == nil or A.Core.FeedNames == nil or A.ItemIndex == nil then
         return nil, nil
     end
-    local built, result, gameIndex = pcall(function()
-        local index = A.ReagentsGame.newIndex({ store = A.store })
-        local chain = R.Service.chain({ R.FeedNames.new(), index })
-        return R.Service.new({
-            sources = {
-                { source = R.BookSource.new() },
-                {
-                    source = R.TooltipSource.new({ resolver = chain, useLabel = A.ReagentsGame.useLabel() }),
-                    enabled = function()
-                        return A.settings.reagentsTooltip == true
+    local gameIndex = A.ItemIndex.newIndex({ store = A.store })
+    return A.Core.FeedNames.chain({ A.Core.FeedNames.new(), gameIndex }), gameIndex
+end
+
+--- The contributors of SPEC 7.12 and 7.13, wired over one name resolver chain,
+--- in order of priority: the reagents - the exact book source, then the
+--- tooltip parser behind its own switch - and the crates, the crate parser. One
+--- that cannot start is reported in bad and left out; the tooltip then is
+--- built with the rest.
+---@return table contributors
+---@return table|nil gameIndex
+local function buildContributors()
+    local chain, gameIndex = buildNames()
+    local contributors = {}
+    if chain == nil then
+        return contributors, gameIndex
+    end
+    local R = A.Core.Reagents
+    if R.Service ~= nil then
+        local ok, reagents = pcall(function()
+            return R.Service.new({
+                sources = {
+                    { source = R.BookSource.new() },
+                    {
+                        source = R.TooltipSource.new({ resolver = chain, useLabel = A.ItemIndex.useLabel() }),
+                        enabled = function()
+                            return A.settings.reagentsTooltip == true
+                        end,
+                    },
+                },
+                prices = {
+                    latest = function(_, itemID, market)
+                        return latestP05(market, itemID)
                     end,
                 },
-            },
-            prices = {
-                latest = function(_, itemID, market)
-                    return latestP05(market, itemID)
+                recordOf = function(itemID)
+                    return A.store:record(itemID)
                 end,
-            },
-            recordOf = function(itemID)
-                return A.store:record(itemID)
-            end,
-            say = A.SayNow,
-        }),
-            index
-    end)
-    if not built then
-        A.Say("the reagent lines could not start: " .. tostring(result), "bad")
-        return nil, nil
+                say = A.SayNow,
+            })
+        end)
+        if ok then
+            contributors[#contributors + 1] = reagents
+        else
+            A.Say("the reagent lines could not start: " .. tostring(reagents), "bad")
+        end
     end
-    return result, gameIndex
+    local C = A.Core.Crates
+    if C ~= nil and C.Service ~= nil and C.Source ~= nil then
+        local ok, crates = pcall(function()
+            return C.Service.new({
+                source = C.Source.new({ resolver = chain, useLabel = A.ItemIndex.useLabel() }),
+                prices = {
+                    latest = function(_, itemID, market)
+                        return latestP05(market, itemID)
+                    end,
+                },
+            })
+        end)
+        if ok then
+            contributors[#contributors + 1] = crates
+        else
+            A.Say("the crate lines could not start: " .. tostring(crates), "bad")
+        end
+    end
+    return contributors, gameIndex
 end
 
 --- Builds the tooltip adapter and the options once, and registers the hooks,
@@ -229,10 +266,10 @@ end
 --- UI, so each is built under pcall: what cannot start is reported in bad and
 --- left out.
 local function buildAdapters()
-    local reagents, gameIndex = buildReagents()
+    local contributors, gameIndex = buildContributors()
     if A.tooltip == nil then
         local ok, tooltip =
-            pcall(Tooltip.new, { store = A.store, settings = A.settings, say = A.SayNow, contributor = reagents })
+            pcall(Tooltip.new, { store = A.store, settings = A.settings, say = A.SayNow, contributors = contributors })
         if ok and type(tooltip) == "table" then
             A.tooltip = tooltip
             local hooked, err = pcall(tooltip.register, tooltip)

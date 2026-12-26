@@ -15,7 +15,8 @@ A.Core = A.Core or {}
 local Settings = {}
 A.Core.Settings = Settings
 
-Settings.LINE_KEYS = { "p05", "sold", "lastSale", "listed", "low", "sparkline", "craft", "reagents", "deal", "markets" }
+Settings.LINE_KEYS =
+    { "p05", "sold", "lastSale", "listed", "low", "sparkline", "craft", "reagents", "crates", "deal", "markets" }
 Settings.PRESETS = { "basic", "standard" }
 
 --- On/off state of every optional tooltip line (SPEC 7.7). A key that is
@@ -89,6 +90,7 @@ function Settings.defaults()
             sparkline = true,
             craft = true,
             reagents = true,
+            crates = true,
             deal = true,
             markets = true,
         },

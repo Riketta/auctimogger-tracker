@@ -17,13 +17,18 @@ Core/resolve.lua
 Core/tooltip_lines.lua
 Core/anchor.lua
 Core/panel_rows.lua
+Core/feed_names.lua
 
-# Reagents subsystem (isolated - SPEC 7.12; remove this block and Adapters/reagents_game.lua to drop it)
+# Reagents subsystem (isolated - SPEC 7.12; remove this block to drop it - the name resolver above and Adapters/item_index.lua are shared with the crates)
 Core/reagents/rows.lua
-Core/reagents/feed_names.lua
 Core/reagents/book_source.lua
 Core/reagents/tooltip_source.lua
 Core/reagents/service.lua
+
+# Crates subsystem (isolated - SPEC 7.13; remove this block to drop it)
+Core/crates/source.lua
+Core/crates/rows.lua
+Core/crates/service.lua
 
 # Market registration (must load before the slots)
 Adapters/market_files.lua
@@ -38,7 +43,7 @@ Market6.lua
 
 # Adapters
 Adapters/compat.lua
-Adapters/reagents_game.lua
+Adapters/item_index.lua
 Adapters/extra_tip.lua
 Adapters/tip_column.lua
 Adapters/tooltip.lua

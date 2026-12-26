@@ -11,12 +11,13 @@ local TARGET = "forever-eu-pvp-alliance"
 local OTHER = "forever-eu-pvp-horde"
 
 -- The rows in display order: the master switch, the presets, the lines under
--- their title (nine today, then Shift detail and the coin icons), the market
+-- their title (ten today, then Shift detail and the coin icons), the market
 -- under its own, and the status line.
 local KINDS = {
     "check",
     "buttons",
     "header",
+    "check",
     "check",
     "check",
     "check",
@@ -210,7 +211,7 @@ describe("the panel rows", function()
 
     it("reads Shift detail as the tooltip does: off unless it is literally on", function()
         local function shift(settings)
-            return Rows.build(context(A, { settings = settings }))[14]
+            return Rows.build(context(A, { settings = settings }))[15]
         end
         local row = shift(A.Core.Settings.defaults())
         assert.equals("check", row.kind)
@@ -225,7 +226,7 @@ describe("the panel rows", function()
 
     it("reads the coin icons off unless they are literally on, right after Shift detail", function()
         local function coins(settings)
-            return Rows.build(context(A, { settings = settings }))[15]
+            return Rows.build(context(A, { settings = settings }))[16]
         end
         local row = coins(A.Core.Settings.defaults())
         assert.equals("check", row.kind)
@@ -243,7 +244,7 @@ describe("the panel rows", function()
         "reads the recipe-tooltip parser on unless it is literally off, right after the coin icons (SPEC 7.12.8)",
         function()
             local function parse(settings)
-                return Rows.build(context(A, { settings = settings }))[16]
+                return Rows.build(context(A, { settings = settings }))[17]
             end
             local row = parse(A.Core.Settings.defaults())
             assert.equals("check", row.kind)
@@ -270,7 +271,7 @@ describe("the panel rows", function()
         local row = Rows.build(context(A, {
             markets = { { target = "b" }, { target = "a" }, { target = "c" } },
             primary = "a",
-        }))[18]
+        }))[19]
         assert.equals("market", row.kind)
         assert.equals("Primary market", row.text)
         assert.same({ "b", "a", "c" }, row.choices)
@@ -279,10 +280,10 @@ describe("the panel rows", function()
     end)
 
     it("has nothing to offer without a loaded market, and skips what is not one", function()
-        local row = Rows.build(context(A, { markets = { "junk", { slot = 2 } } }, { primary = true }))[18]
+        local row = Rows.build(context(A, { markets = { "junk", { slot = 2 } } }, { primary = true }))[19]
         assert.same({}, row.choices)
         assert.is_nil(row.target)
-        row = Rows.build(context(A, nil, { markets = true, primary = true }))[18]
+        row = Rows.build(context(A, nil, { markets = true, primary = true }))[19]
         assert.same({}, row.choices)
         assert.is_nil(row.target)
     end)
@@ -307,10 +308,10 @@ describe("the panel rows", function()
             sum = sum + rows[index].height
         end
         assert.equals(sum, Rows.height(rows))
-        -- The model as it is: the switch, the presets, ten lines, Shift detail, the coin icons, the recipe-tooltip parser
+        -- The model as it is: the switch, the presets, eleven lines, Shift detail, the coin icons, the recipe-tooltip parser
         -- the coin icons and the picker at 26; two titles at 38; the status at 60.
-        assert.equals(6 + 10 + 16 * 26 + 2 * 38 + 60, Rows.height(rows))
-        assert.equals(568, Rows.height(rows))
+        assert.equals(6 + 10 + 17 * 26 + 2 * 38 + 60, Rows.height(rows))
+        assert.equals(594, Rows.height(rows))
         assert.equals(Rows.TOP + Rows.BOTTOM, Rows.height({}))
     end)
 

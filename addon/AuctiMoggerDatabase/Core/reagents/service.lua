@@ -50,9 +50,6 @@ local Rows = A.Core.Reagents.Rows
 ---@field name string
 ---@field lookup fun(self: AmdbReagentSource, query: AmdbReagentQuery, market: AmdbMarket|nil): AmdbRecipe|nil
 
----@class AmdbNameResolver
----@field resolve fun(self: AmdbNameResolver, name: string, market: AmdbMarket|nil): integer|nil
-
 ---@class AmdbReagentPrices
 ---@field latest fun(self: AmdbReagentPrices, itemID: integer, market: AmdbMarket): integer|nil
 
@@ -97,23 +94,14 @@ function Module.new(deps)
     }, Reagents)
 end
 
---- One resolver that asks its members in order and answers the first id.
---- Builds nothing until asked; the members keep their own caches.
+--- One resolver that asks its members in order and answers the first id
+--- (SPEC 7.12.6). The chain lives with the feed's resolver (`Core/feed_names.lua`),
+--- which every contributor that reads a tooltip's names shares; reached at
+--- call time, so the load order of the two does not matter.
 ---@param resolvers AmdbNameResolver[]
 ---@return AmdbNameResolver chain
 function Module.chain(resolvers)
-    return {
-        resolve = function(_, name, market)
-            for index = 1, #resolvers do
-                local member = resolvers[index]
-                local id = member:resolve(name, market)
-                if id ~= nil then
-                    return id
-                end
-            end
-            return nil
-        end,
-    }
+    return A.Core.FeedNames.chain(resolvers)
 end
 
 --- Reports a raising source once per session, through the sink when there is one.

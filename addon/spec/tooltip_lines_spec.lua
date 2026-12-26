@@ -809,12 +809,14 @@ end)
 
 describe("each toggle", function()
     it("covers every line key of the settings module, in its order", function()
-        -- The `reagents` line is a contributor's (SPEC 7.12): the builder never
-        -- draws it, so its toggle is pinned in tooltip_reagents_spec instead.
+        -- The `reagents` and `crates` lines are contributors' (SPEC 7.12, 7.13):
+        -- the builder never draws them, so their toggles are pinned in the
+        -- contributor specs instead.
         local expected = {}
         for index = 1, #Settings.LINE_KEYS do
-            if Settings.LINE_KEYS[index] ~= "reagents" then
-                expected[#expected + 1] = Settings.LINE_KEYS[index]
+            local key = Settings.LINE_KEYS[index]
+            if key ~= "reagents" and key ~= "crates" then
+                expected[#expected + 1] = key
             end
         end
         local keys = {}
