@@ -1551,7 +1551,10 @@ canvas, the panel is skipped with one muted note at the login — `no options
 panel on this client — the /amdb command covers everything` — and the slash
 command covers everything. A panel that raises while it is built (a template
 this client lacks) is reported in bad and left out: nothing half-built reaches
-the client, and the command stays.
+the client, and the command stays. The two registration calls are guarded the
+same way: a client whose Settings API raises there gets the same report, and
+no panel state is left behind for a later call to mistake for a registered
+panel.
 
 **The frame.** `CreateFrame("Frame", nil, UIParent)`, 600 wide and as tall as
 its rows, hidden until the Settings UI parents it to its canvas. Only its

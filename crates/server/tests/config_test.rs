@@ -151,6 +151,32 @@ fn rejects_negative_weights() {
 }
 
 #[test]
+fn rejects_a_zero_raw_listing_retention() {
+    let text = EXAMPLE.replace(
+        "raw_listing_days = 7      # raw listing working set; snapshot metadata live forever (0 is refused)",
+        "raw_listing_days = 0",
+    );
+    let error = parse_config_str(&text).expect_err("zero raw retention must fail");
+    assert!(error.to_string().contains("raw_listing_days must be positive"), "{error}");
+}
+
+#[test]
+fn rejects_an_empty_database_path() {
+    let text = EXAMPLE.replace("database = \"./data/tracker.sqlite3\"", "database = \"  \"");
+    let error = parse_config_str(&text).expect_err("an empty database path must fail");
+    assert!(error.to_string().contains("database must not be empty"), "{error}");
+}
+
+#[test]
+fn zero_backup_keep_parses_as_keep_everything() {
+    // The example carries the knob commented out: uncommenting it as a zero
+    // must parse (a `[storage]` table cannot be reopened in TOML).
+    let text = EXAMPLE.replacen("# backup_keep = 7", "backup_keep = 0", 1);
+    let loaded = parse_config_str(&text).expect("backup_keep = 0 is a valid keep-forever");
+    assert_eq!(loaded.tracker.storage.backup_keep, 0);
+}
+
+#[test]
 fn unknown_top_level_key_is_rejected_by_path() {
     // Prepended: a bare key after `[[targets]]` would belong to that table.
     let text = format!("loging = true\n{EXAMPLE}");

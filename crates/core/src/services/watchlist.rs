@@ -20,8 +20,8 @@ pub struct WatchlistService {
 }
 
 impl WatchlistService {
-    /// Wires the service to the watchlist repository and the clock used to
-    /// stamp insertions (the repository stamps `added_at` itself).
+    /// Wires the service to the watchlist repository and the clock behind
+    /// [`Self::now`] (the repository stamps `added_at` itself).
     pub fn new(
         repo: Arc<dyn WatchlistRepository>,
         clock: Arc<dyn crate::ports::ClockPort>,

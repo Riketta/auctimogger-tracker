@@ -72,7 +72,28 @@ impl AlertDispatchPort for TelegramAlertDispatcher {
         match self.agent.post(&url).send_json(body) {
             Ok(_) => Ok(()),
             Err(ureq::Error::Status(status, _)) => Err(AlertDispatchError::Status(status)),
-            Err(error) => Err(AlertDispatchError::Transport(error.to_string())),
+            Err(error) => Err(AlertDispatchError::Transport(without_url(error))),
+        }
+    }
+}
+
+/// The transport failure in words that carry no secret: ureq's `Display`
+/// prints the request URL first, and the bot token sits in this URL's path —
+/// so the kind, the message and the cause are kept and the URL dropped.
+fn without_url(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(status, _) => format!("endpoint answered {status}"),
+        ureq::Error::Transport(transport) => {
+            let mut text = transport.kind().to_string();
+            if let Some(message) = transport.message() {
+                text.push_str(": ");
+                text.push_str(message);
+            }
+            if let Some(cause) = std::error::Error::source(&transport) {
+                text.push_str(": ");
+                text.push_str(&cause.to_string());
+            }
+            text
         }
     }
 }

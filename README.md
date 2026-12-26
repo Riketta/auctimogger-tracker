@@ -145,18 +145,18 @@ only — never put secrets in this file.
 |---|---|---|
 | `debug` | `false` | louder stdout defaults for the tracker's own crates; `RUST_LOG` overrides entirely |
 | `server.bind` | `127.0.0.1:8080` | web UI/API listen address (a socket address, or `localhost:PORT` which is pinned to `127.0.0.1`; other hostnames are refused at startup) |
-| `server.token_env` | `AMT_API_TOKEN` | env var holding the mutation token; unset **or empty** = open on a loopback bind (localhost dev; one loud startup warning). On any other bind this **refuses to start `serve`** |
+| `server.token_env` | *(unset)* | env var holding the mutation token (the shipped configs set `AMT_API_TOKEN`); key absent, or the var unset **or empty** = open on a loopback bind (localhost dev; one loud startup warning). On any other bind this **refuses to start `serve`** |
 | `server.allow_open` | `false` | explicit opt-out: set `true` to let `serve` start with an open mutating API on a non-loopback bind (strongly discouraged) |
 | `server.feed_publish_secs` | `300` | minimum seconds between feed re-publications per target |
 | `storage.database` | `./data/tracker.sqlite3` | SQLite database (WAL) |
 | `storage.archive_dir` | `./data/raw` | raw payload archive |
 | `storage.feed_dir` | `./feeds` | where `serve` publishes `feed.lua` / `feed.json` (CWD-relative unless absolute) |
-| `storage.raw_listing_days` | `7` | raw working-set retention; metadata/folds stay forever |
+| `storage.raw_listing_days` | `7` | raw working-set retention; metadata/folds stay forever; `0` is refused |
 | `storage.item_hour_retention_days` | `45` | intraday hour-fold retention (the item page's when-to-buy hour view); `0` = forever. Keep ≥ the largest intraday preset you use (30-day preset needs ≥ 30) |
 | `storage.sight_retention_days` | `0` | days closed sell-through sightings are kept (`0` = forever; aggregates live in the sales ledger regardless) |
 | `storage.backup_dir` | absent | directory for scheduled online backups; absent = off |
 | `storage.backup_secs` | `0` | minimum seconds between scheduled backups (`0` = off) |
-| `storage.backup_keep` | `7` | recent backups kept (oldest pruned after each backup) |
+| `storage.backup_keep` | `7` | recent backups kept (oldest pruned after each backup; `0` keeps them all) |
 | `storage.vacuum` | `incremental` | freed-space reclamation after prunes: `incremental` (returns pages once ~20% of the file is free; legacy stores convert with a one-time full VACUUM), `full` (complete VACUUM daily), `off` (never shrink) |
 | `metrics.spans` | `["d1","d7","d14","d30"]` | computed windows |
 | `opportunities.min_samples` | `30` | auction-days of 7-day evidence behind an item's value (per category): below it an item neither ranks nor lists as a gone-today deal, and `floor-below-value`/`new-listing-below` alerts do not fire |

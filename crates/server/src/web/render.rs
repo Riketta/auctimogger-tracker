@@ -73,18 +73,22 @@ pub fn url_encode_component(value: &str) -> String {
     out
 }
 
-/// Formats a copper amount as gold/silver/copper.
+/// Formats a copper amount as gold/silver/copper. A negative amount (a loss,
+/// a negative profit) gets its sign in front of the absolute parts — the
+/// addon's `Format.money` rule — instead of a sign on every part.
 #[must_use]
 pub fn money(copper: i64) -> String {
-    let gold = copper / 10_000;
-    let silver = (copper % 10_000) / 100;
-    let rem = copper % 100;
+    let sign = if copper < 0 { "-" } else { "" };
+    let total = copper.unsigned_abs();
+    let gold = total / 10_000;
+    let silver = (total % 10_000) / 100;
+    let rem = total % 100;
     if gold > 0 {
-        format!("{gold}g {silver}s {rem}c")
+        format!("{sign}{gold}g {silver}s {rem}c")
     } else if silver > 0 {
-        format!("{silver}s {rem}c")
+        format!("{sign}{silver}s {rem}c")
     } else {
-        format!("{rem}c")
+        format!("{sign}{rem}c")
     }
 }
 
@@ -729,6 +733,20 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+
+    #[test]
+    fn money_puts_a_loss_behind_one_sign() {
+        // Positive amounts keep the server's three-part shape.
+        assert_eq!(money(190_000), "19g 0s 0c");
+        assert_eq!(money(1_250), "12s 50c");
+        // A loss: the sign once, in front of the absolute parts (the addon's
+        // rule) — never "-12g -50s 0c" or a bare "-50c".
+        assert_eq!(money(-120_050), "-12g 0s 50c");
+        assert_eq!(money(-1_250), "-12s 50c");
+        assert_eq!(money(-50), "-50c");
+        assert_eq!(money(0), "0c");
+        assert_eq!(money(i64::MIN), "-922337203685477g 58s 8c");
+    }
 
     #[test]
     fn tip_marks_empty_terms_and_escapes_both_sides() {

@@ -382,7 +382,9 @@ pub fn verify_carrier(
     if header.tracker_version.trim().is_empty() {
         return Err(SyncError::Verify("carrier header field trackerVersion is empty".to_owned()));
     }
-    let skew = header.generated_at - now;
+    // The header is the tracker's output, verified here as untrusted: a
+    // hostile timestamp must not overflow the subtraction.
+    let skew = header.generated_at.saturating_sub(now);
     if skew > CARRIER_FUTURE_TOLERANCE_SECONDS {
         return Err(SyncError::Verify(format!(
             "generatedAt is {skew} s in the future (a diverged generator: check the clocks)"

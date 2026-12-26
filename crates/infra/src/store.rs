@@ -176,11 +176,18 @@ COMMIT;
 /// ingest applies. Sale aggregates and metric-cache rows are dropped, not
 /// rebuilt: sale rates re-accumulate over their rolling window and metric
 /// blocks recompute on demand. The pass reads only `listing`/`snapshots`/
-/// `item_ref`, which it never modifies, so a crash before the version stamp
-/// can safely re-run it. It is shape-guarded at the call site (the v7
-/// `category` column on `item_day`) so only genuinely pre-v7 files pay the
-/// destructive pass — a v7 file opened by a newer build must skip it, or its
-/// sale aggregates would be wiped and its folds replayed for nothing.
+/// `item_ref`, which it never modifies. It is shape-guarded at the call site
+/// (the v7 `category` column on `item_day`) so only genuinely pre-v7 files
+/// pay the destructive pass — a v7 file opened by a newer build must skip it,
+/// or its sale aggregates would be wiped and its folds replayed for nothing.
+///
+/// The guard has one consequence worth knowing: the drop-and-recreate batch
+/// commits on its own, before the fold rebuild's transaction, so a crash
+/// between the two leaves `item_day` empty and skips the rebuild on the next
+/// open. No pre-v7 file is in deployment (the schema has been past v7 for
+/// many versions), so the window is accepted rather than widening a
+/// one-time migration; a future destructive migration should run its rebuild
+/// inside the same transaction as its drop.
 const CATEGORY_V7_MIGRATION: &str = "
 BEGIN IMMEDIATE;
 DROP TABLE IF EXISTS metrics_cache;
@@ -830,16 +837,21 @@ impl SqliteStore {
         self.conn.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Writes the gzip of `raw` under its content-addressed name (identical
+    /// bytes collapse into one file) and returns the path together with
+    /// whether this call wrote the file: a payload an earlier snapshot
+    /// archived is shared, and then not the caller's to reclaim.
     fn archive_payload(
         &self,
         target: &TargetId,
         kind: PayloadKind,
         sha: &str,
         raw: &[u8],
-    ) -> Result<String, StoreError> {
+    ) -> Result<(String, bool), StoreError> {
         let relative =
             PathBuf::from(target.as_str()).join(kind.as_str()).join(format!("{sha}.json.gz"));
         let full = self.archive_dir.join(&relative);
+        let mut wrote = false;
         if !full.exists() {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| backend("archive dir", e))?;
@@ -857,10 +869,11 @@ impl SqliteStore {
             let tmp = full.with_extension(format!("tmp.{}", unique_tmp_suffix()));
             std::fs::write(&tmp, &compressed).map_err(|e| backend("archive write", e))?;
             std::fs::rename(&tmp, &full).map_err(|e| backend("archive rename", e))?;
+            wrote = true;
         }
         relative
             .to_str()
-            .map(str::to_string)
+            .map(|path| (path.to_string(), wrote))
             .ok_or_else(|| StoreError::Backend("archive path is not valid utf-8".into()))
     }
 
@@ -1045,13 +1058,15 @@ impl SnapshotRepository for SqliteStore {
         raw: &[u8],
     ) -> Result<i64, StoreError> {
         let sha = sha256_hex(raw);
-        let archive_path = self.archive_payload(&snapshot.target, snapshot.kind, &sha, raw)?;
+        let (archive_path, archive_written) =
+            self.archive_payload(&snapshot.target, snapshot.kind, &sha, raw)?;
         let day = utc_day(snapshot.fetched_at);
 
-        // The archive file is already on disk; if the database write below
-        // fails, it would be orphaned forever (prune only reclaims paths
-        // referenced by snapshot rows, never directory scans) — so a failed
-        // record reclaims its own archive, best effort.
+        // A failed database write would orphan the archive file forever
+        // (prune only reclaims paths referenced by snapshot rows, never
+        // directory scans) — so a failed record reclaims the archive it
+        // wrote itself, best effort. A payload shared with an earlier
+        // snapshot (same bytes, same sha) stays: that row still points at it.
         let record = (|| -> Result<i64, StoreError> {
             let conn = self.open_transaction();
             let tx = conn.unchecked_transaction().map_err(|e| backend("begin", e))?;
@@ -1138,7 +1153,7 @@ impl SnapshotRepository for SqliteStore {
             tx.commit().map_err(|e| backend("commit", e))?;
             Ok(snapshot_id)
         })();
-        if record.is_err() {
+        if record.is_err() && archive_written {
             let _ = std::fs::remove_file(self.archive_dir.join(&archive_path));
         }
         record
@@ -4573,15 +4588,21 @@ fn insert_snapshot_floors(
     Ok(())
 }
 
-/// Whether a snapshot's floor rows need a rebuild before they are read: it has
-/// none at all (recorded before the table existed), or any row written before
-/// the `p05` column. Floor rows only exist while their listings do (the prune
-/// drops them together), so the rebuild always finds its rows, and one rebuild
-/// leaves no NULL behind — it never repeats. The NULL lookup rides the partial
-/// `idx_snapshot_floor_unpriced` index (see `SqliteStore::open`).
+/// Whether a snapshot's floor rows need a rebuild before they are read: it
+/// has listings but no floor row at all (recorded before the table existed),
+/// or any row written before the `p05` column. Floor rows only exist while
+/// their listings do (the prune drops them together), so the rebuild always
+/// finds its rows, and one rebuild leaves no NULL behind — it never repeats.
+/// A snapshot with no listings (an empty auction house) has no floor rows by
+/// design and is complete as it is: without the listing probe it would read
+/// as "never rebuilt" on every read and reopen the rebuild transaction each
+/// time. The NULL lookup rides the partial `idx_snapshot_floor_unpriced`
+/// index (see `SqliteStore::open`); the listing probe rides the
+/// `snapshot_id` index.
 fn snapshot_floors_need_rebuild(conn: &Connection, snapshot_id: i64) -> Result<bool, StoreError> {
     conn.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM snapshot_item_floor WHERE snapshot_id = ?1)
+        "SELECT (EXISTS (SELECT 1 FROM listing WHERE snapshot_id = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM snapshot_item_floor WHERE snapshot_id = ?1))
             OR EXISTS (SELECT 1 FROM snapshot_item_floor WHERE snapshot_id = ?1 AND p05 IS NULL)",
         rusqlite::params![snapshot_id],
         |row| row.get::<_, i64>(0),
@@ -5716,9 +5737,10 @@ mod tests {
         let (dir, store) = test_store("archive-gzip");
         let raw: &[u8] = br#"{"auctions":[{"auc":1,"item":2589,"qty":20,"buy":100}]}"#;
         let sha = sha256_hex(raw);
-        let path = store
+        let (path, wrote) = store
             .archive_payload(&TargetId("eu-1602".into()), PayloadKind::Commodities, &sha, raw)
             .expect("archive");
+        assert!(wrote, "a new payload is written");
         assert!(path.ends_with(".json.gz"), "compressed extension: {path}");
         let full = dir.join("raw").join(&path);
         assert!(full.exists(), "archive file written");
@@ -5726,6 +5748,67 @@ mod tests {
         let mut payload = Vec::new();
         std::io::Read::read_to_end(&mut decoder, &mut payload).expect("gunzip");
         assert_eq!(payload, raw, "decompressed bytes match the payload");
+        // Content-addressed: the same bytes share one archive, and the second
+        // writer did not write it — so a failed record must leave it alone.
+        let (again, wrote_again) = store
+            .archive_payload(&TargetId("eu-1602".into()), PayloadKind::Commodities, &sha, raw)
+            .expect("archive again");
+        assert_eq!(again, path, "identical bytes collapse into one file");
+        assert!(!wrote_again, "an existing archive is reused, not rewritten");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A snapshot with no listings has no floor rows by design and must read
+    /// as complete: the rebuild probe keys on "listings but no floors", so an
+    /// empty auction house never reopens the rebuild transaction on every
+    /// read. A snapshot whose floor rows went missing while its listings stayed
+    /// is the one case the probe exists for.
+    #[test]
+    fn an_empty_snapshot_never_needs_a_floor_rebuild() {
+        let (dir, store) = test_store("empty-floors");
+        let target = TargetId("eu-1602".into());
+        let snapshot = |fetched_at: i64| amtracker_core::domain::NewSnapshot {
+            target: target.clone(),
+            kind: PayloadKind::Commodities,
+            fetched_at,
+            source_last_modified: None,
+            entry_count: 0,
+            dropped_count: 0,
+            dropped_reasons: std::collections::BTreeMap::new(),
+            status: amtracker_core::domain::SnapshotStatus::Ok,
+        };
+        let empty = amtracker_core::ports::SnapshotRepository::record(
+            &store,
+            &snapshot(1_000),
+            &[],
+            b"empty",
+        )
+        .expect("record empty");
+        assert!(
+            !snapshot_floors_need_rebuild(&store.open_transaction(), empty).expect("probe"),
+            "no listings, no floor rows: complete as it is"
+        );
+
+        let item = ItemRef::Item { item_id: 2589 };
+        let full = amtracker_core::ports::SnapshotRepository::record(
+            &store,
+            &snapshot(2_000),
+            &[fold_listing(&item, 100, 5)],
+            b"full",
+        )
+        .expect("record full");
+        let conn = store.open_transaction();
+        assert!(!snapshot_floors_need_rebuild(&conn, full).expect("probe with rows"));
+        conn.execute(
+            "DELETE FROM snapshot_item_floor WHERE snapshot_id = ?1",
+            rusqlite::params![full],
+        )
+        .expect("drop floor rows");
+        assert!(
+            snapshot_floors_need_rebuild(&conn, full).expect("probe without rows"),
+            "listings without their floor rows are rebuilt"
+        );
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

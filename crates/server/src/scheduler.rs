@@ -478,9 +478,14 @@ fn run_backup_logged(
 }
 
 /// Keeps the newest `keep` files named `amtracker-backup-*.sqlite3` in `dir`
-/// (names sort chronologically); anything older is removed. Best effort:
+/// (names sort chronologically); anything older is removed. `keep = 0` keeps
+/// every backup — the `0 = forever` reading of the other retention knobs, so
+/// the knob can never delete the backup it just rotated past. Best effort:
 /// listing or unlink failures are logged, never fatal.
 fn prune_backups(dir: &Path, keep: u32) {
+    if keep == 0 {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1328,15 +1333,27 @@ fn evaluate_alerts(state: &Arc<AppState>, target: &str) {
     }
     let cooldown = i64::try_from(state.config.alerts.cooldown_secs).unwrap_or(i64::MAX);
     match state.alerts.evaluate(&TargetId(target.to_string()), cooldown) {
-        Ok(run) if run.fired > 0 => tracing::info!(
-            target,
-            evaluated = run.evaluated,
-            fired = run.fired,
-            dispatched = run.dispatched,
-            failures = run.dispatch_failures,
-            skipped_stale = run.skipped_stale,
-            "alerts evaluated"
-        ),
+        Ok(run) if run.fired > 0 => {
+            tracing::info!(
+                target,
+                evaluated = run.evaluated,
+                fired = run.fired,
+                dispatched = run.dispatched,
+                failures = run.dispatch_failures,
+                skipped_stale = run.skipped_stale,
+                "alerts evaluated"
+            );
+            if run.dispatch_failures > 0 {
+                // Never retried: a webhook that stays broken is only ever
+                // visible here, so the first reason is spelled out.
+                tracing::warn!(
+                    target,
+                    failures = run.dispatch_failures,
+                    error = run.first_dispatch_error.as_deref().unwrap_or("unreported"),
+                    "alert dispatch failed; check the [alerts] delivery settings"
+                );
+            }
+        }
         Ok(run) if run.skipped_stale > 0 => tracing::warn!(
             target,
             evaluated = run.evaluated,
@@ -1471,6 +1488,44 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+
+    /// `backup_keep = 0` keeps every backup — the `0 = forever` reading of
+    /// the other retention knobs — so the knob can never delete the backup it
+    /// just rotated past; a positive keep prunes the oldest down to it and
+    /// touches nothing else in the directory.
+    #[test]
+    fn prune_backups_keeps_everything_at_zero_and_the_newest_otherwise() {
+        let dir = std::env::temp_dir().join(format!("amtracker-prune-{}", std::process::id()));
+        let dir = amtracker_infra::testdir::fresh(&dir).unwrap();
+        for name in [
+            "amtracker-backup-1.sqlite3",
+            "amtracker-backup-2.sqlite3",
+            "amtracker-backup-3.sqlite3",
+            "unrelated.txt",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let listed = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+
+        prune_backups(&dir, 0);
+        assert_eq!(listed().len(), 4, "zero keeps every file");
+
+        prune_backups(&dir, 2);
+        assert_eq!(
+            listed(),
+            vec!["amtracker-backup-2.sqlite3", "amtracker-backup-3.sqlite3", "unrelated.txt",],
+            "the two newest backups stay; unrelated files are never touched"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn schedule_view_reports_due_running_and_parked_entries() {

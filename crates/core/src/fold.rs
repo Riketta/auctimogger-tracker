@@ -97,9 +97,11 @@ impl DayFold {
         let mut qty_sum = 0i64;
         for entry in self.entries.values() {
             let bucket = buckets.entry(entry.price).or_insert(PriceBucket { listings: 0, qty: 0 });
-            bucket.listings += 1;
-            bucket.qty += entry.qty;
-            qty_sum += entry.qty;
+            // Saturating like the store's own accumulators: a hostile dump's
+            // quantity must wrap no sum (the ACL only checks it is positive).
+            bucket.listings = bucket.listings.saturating_add(1);
+            bucket.qty = bucket.qty.saturating_add(entry.qty);
+            qty_sum = qty_sum.saturating_add(entry.qty);
         }
         ItemDayHistogram {
             buckets,

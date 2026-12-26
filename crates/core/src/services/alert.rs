@@ -48,7 +48,7 @@ use crate::{
 };
 
 /// Counters of one evaluation pass over one target's rules.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlertRun {
     /// Rules examined (regardless of outcome).
     pub evaluated: usize,
@@ -56,8 +56,13 @@ pub struct AlertRun {
     pub fired: usize,
     /// Fired events successfully handed to the dispatch adapter.
     pub dispatched: usize,
-    /// Fired events whose dispatch failed (logged; never retried here).
+    /// Fired events whose dispatch failed; never retried here. The reason
+    /// of the first failure rides in [`Self::first_dispatch_error`] for the
+    /// caller to log (the core never logs).
     pub dispatch_failures: usize,
+    /// Why the first failed dispatch failed, as the adapter worded it (the
+    /// adapters strip their endpoint URL, which carries the secret).
+    pub first_dispatch_error: Option<String>,
     /// Rules blocked by the freshness gate: at least one of the rule's market
     /// categories was stale-gated and the rule did not fire on any fresh
     /// category. Cooldown-skipped rules are neither counted here nor in
@@ -173,7 +178,8 @@ impl AlertEvaluationService {
     ///
     /// Returns `StoreError::Backend` when rules, blocks, live listings or
     /// event writes fail; dispatch failures are counted in
-    /// [`AlertRun::dispatch_failures`] and reported by the adapter, not
+    /// [`AlertRun::dispatch_failures`] (the first reason kept in
+    /// [`AlertRun::first_dispatch_error`] for the caller to log), not
     /// returned here.
     pub fn evaluate(&self, target: &TargetId, cooldown_secs: i64) -> Result<AlertRun, StoreError> {
         let rules = self.rules.list(target)?;
@@ -234,9 +240,15 @@ impl AlertEvaluationService {
                     };
                     match dispatcher.dispatch(&delivered) {
                         Ok(()) => run.dispatched += 1,
-                        // The core never logs (zero deps): the caller surfaces
-                        // the failure from the returned counters.
-                        Err(_) => run.dispatch_failures += 1,
+                        Err(error) => {
+                            // The core never logs (zero deps): the caller
+                            // surfaces the failure from the returned counters
+                            // and the first reason.
+                            if run.first_dispatch_error.is_none() {
+                                run.first_dispatch_error = Some(error.to_string());
+                            }
+                            run.dispatch_failures += 1;
+                        }
                     }
                 }
                 break;

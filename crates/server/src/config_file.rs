@@ -231,7 +231,8 @@ fn default_feed_publish_secs() -> u64 {
 pub struct FileStorage {
     /// Path to the SQLite database file.
     pub database: String,
-    /// Days raw listings are kept before pruning; defaults to 7.
+    /// Days raw listings are kept before pruning; defaults to 7. Zero is
+    /// refused: it would prune every raw listing, today's included.
     #[serde(default = "default_raw_days")]
     pub raw_listing_days: u32,
     /// Days closed sell-through sightings are kept before pruning;
@@ -257,7 +258,7 @@ pub struct FileStorage {
     #[serde(default = "default_backup_secs")]
     pub backup_secs: u64,
     /// How many recent backup files to keep (oldest pruned after each
-    /// backup); defaults to 7.
+    /// backup; `0` keeps them all); defaults to 7.
     #[serde(default = "default_backup_keep")]
     pub backup_keep: u32,
     /// Freed-space reclamation after retention prunes:

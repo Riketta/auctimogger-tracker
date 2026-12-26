@@ -692,6 +692,14 @@
   }
 
   // ------------------------------------------------------------ CSV export
+  // A cell starting with "=", "+", "-" or "@" is a formula to the spreadsheet
+  // opening the file (item names arrive from Blizzard/Wowhead, notes from the
+  // user): a leading apostrophe keeps it text. A plain negative number is left
+  // alone so it stays a number.
+  function csvCell(text) {
+    if (/^[=+@\t\r]/.test(text) || /^-(?!\d+(\.\d+)?%?$)/.test(text)) return "'" + text;
+    return text;
+  }
   $all("[data-csv]").forEach(function (button) {
     button.addEventListener("click", function () {
       var table = document.getElementById(button.getAttribute("data-csv"));
@@ -700,7 +708,7 @@
       $all("tr", table).forEach(function (row) {
         if (row.closest("tfoot")) return;
         var cells = $all("th,td", row).map(function (cell) {
-          var text = (cell.getAttribute("data-export") || cell.textContent).trim();
+          var text = csvCell((cell.getAttribute("data-export") || cell.textContent).trim());
           return '"' + text.replace(/"/g, '""') + '"';
         });
         lines.push(cells.join(","));

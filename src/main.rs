@@ -708,6 +708,28 @@ fn alert_dispatcher(
     }
 }
 
+/// Builds the catalog service over the item-info chain. Wowhead alone never
+/// fills the class column: under that source a class-less row is final, not
+/// a re-fetch every enrichment window. The chain and the Blizzard source do
+/// fill it, so they keep the healing trigger.
+fn build_catalog(
+    config: &TrackerConfig,
+    store: &Arc<SqliteStore>,
+    item_info: &Arc<dyn ItemInfoPort>,
+    clock: &Arc<dyn amtracker_core::ports::ClockPort>,
+) -> Arc<amtracker_core::services::catalog::CatalogService> {
+    let catalog = amtracker_core::services::catalog::CatalogService::new(
+        store.clone(),
+        Arc::clone(item_info),
+        Arc::clone(clock),
+    );
+    Arc::new(if config.catalog.source == "wowhead" {
+        catalog.without_class_enrichment()
+    } else {
+        catalog
+    })
+}
+
 /// Assembles the shared application state for `serve`: every port wiring
 /// lives here so `run_serve` stays a readable startup sequence.
 fn build_app_state(
@@ -749,11 +771,7 @@ fn build_app_state(
         browse: Arc::new(amtracker_core::services::snapshot_browse::SnapshotBrowseService::new(
             store.clone(),
         )),
-        catalog: Arc::new(amtracker_core::services::catalog::CatalogService::new(
-            store.clone(),
-            item_info.clone(),
-            clock.clone(),
-        )),
+        catalog: build_catalog(config, store, item_info, clock),
         metrics: metrics.clone(),
         opportunities: opportunities.clone(),
         watchlist: Arc::new(amtracker_core::services::watchlist::WatchlistService::new(
@@ -1209,6 +1227,16 @@ fn run_metrics(
 /// no retention prune runs, and no ranking scan is refreshed — the next
 /// `serve` cycle picks all of that up. Documented in the README.
 fn run_fetch(config: &amtracker_core::config::TrackerConfig, only_target: Option<&str>) -> i32 {
+    // A `--target` naming nothing must fail loudly, as `/api/fetch` does — a
+    // silent success reads as "fetched, nothing new".
+    if let Some(wanted) = only_target {
+        if config.find_target(wanted).is_none() {
+            let configured: Vec<&str> = config.targets.iter().map(|t| t.id.as_str()).collect();
+            tracing::error!(target = wanted, "fetch: unknown target");
+            eprintln!("error: unknown target '{wanted}' (configured: {})", configured.join(", "));
+            return 1;
+        }
+    }
     let clock: Arc<dyn amtracker_core::ports::ClockPort> = Arc::new(SystemClock);
     let store = match open_store(config, clock.clone()) {
         Ok(store) => store,

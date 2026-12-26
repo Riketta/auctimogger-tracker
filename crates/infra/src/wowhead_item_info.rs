@@ -245,7 +245,12 @@ fn sell_price_from_tooltip(html: &str) -> Option<i64> {
     let end = rest.find("</div>").unwrap_or(rest.len());
     let segment = rest.get(..end).unwrap_or("");
     let count = |class: &str| money_counter(segment, class);
-    let total = count("moneygold") * 10_000 + count("moneysilver") * 100 + count("moneycopper");
+    // Saturating end to end: a third party's tooltip must not overflow the
+    // vendor price.
+    let total = count("moneygold")
+        .saturating_mul(10_000)
+        .saturating_add(count("moneysilver").saturating_mul(100))
+        .saturating_add(count("moneycopper"));
     (total > 0).then_some(total)
 }
 

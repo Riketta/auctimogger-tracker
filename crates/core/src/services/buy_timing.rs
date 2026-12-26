@@ -106,6 +106,9 @@ pub fn hour_buckets(rows: &[ItemHourRow]) -> Vec<HourBucket> {
     }
     by_cell
         .into_iter()
+        // A cell without minimums has nothing to summarize: the store never
+        // writes one, and a port that does must not reach `median_of`.
+        .filter(|(_, mins)| !mins.is_empty())
         .map(|((day, hour), mut mins)| HourBucket {
             day,
             hour,
@@ -208,6 +211,18 @@ mod tests {
             floor: min_price,
             mins: vec![min_price],
         }
+    }
+
+    /// A row without per-snapshot minimums (a port the store never produces)
+    /// contributes no cell at all: `median_of` demands a non-empty slice.
+    #[test]
+    fn hour_buckets_skip_cells_without_minimums() {
+        let bare = ItemHourRow { day: 1, hour: 5, floor: 0, mins: Vec::new() };
+        let at = 86_400 + 5 * 3_600;
+        let buckets = hour_buckets(&[bare, sample(at, 100)]);
+        assert_eq!(buckets.len(), 1, "the empty cell is absent, not a panic");
+        assert_eq!((buckets[0].day, buckets[0].hour), (crate::domain::utc_day(at), 5));
+        assert_eq!(buckets[0].typical, 100);
     }
 
     fn day_row(day: i64, median: i64, p05: i64) -> ItemDayRow {

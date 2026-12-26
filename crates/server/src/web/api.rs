@@ -688,6 +688,7 @@ pub(crate) async fn api_opportunities(
         Err(response) => return *response,
     };
     let min_churn = super::min_churn_param(&params);
+    // Uncapped by contract: whole-ranking pulls ask for the entire market.
     let limit = params.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50);
     let sort_param = params.get("sort").map_or("score", String::as_str);
     let Some(sort) = amtracker_core::services::opportunity::OpportunitySort::parse(sort_param)
@@ -778,6 +779,7 @@ pub(crate) async fn api_missed_deals(
     };
     let min_discount_percent = super::min_discount_param(&params);
     let min_discount = min_discount_percent / 100.0;
+    // Uncapped by contract, like the ranking it mirrors.
     let limit = params.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50);
     let list = tokio::task::spawn_blocking({
         let state = Arc::clone(&state);
@@ -1670,14 +1672,15 @@ impl ApiItemRef {
         }
     }
 
-    /// Rejects pet identity fields outside their in-game domains before they
-    /// become unusable watchlist rows that can never match a fold. Ranges
-    /// follow the domain's own documentation: species ids are positive,
-    /// levels run 1..=25, quality 0 (poor) ..= 6 (artifact), breeds 3..=11.
-    /// Deletion paths stay permissive — anything already stored can be
-    /// removed.
+    /// Rejects identity fields outside their in-game domains before they
+    /// become unusable watchlist or alert rows that can never match a fold.
+    /// Item ids are positive; the pet ranges follow the domain's own
+    /// documentation: species ids are positive, levels run 1..=25, quality 0
+    /// (poor) ..= 6 (artifact), breeds 3..=11. Deletion paths stay
+    /// permissive — anything already stored can be removed.
     fn validate_for_add(&self) -> Result<(), &'static str> {
         match self {
+            ApiItemRef::Item { item_id } if *item_id <= 0 => Err("itemID must be positive"),
             ApiItemRef::Item { .. } => Ok(()),
             ApiItemRef::Pet { species, level, quality, breed } => {
                 if *species <= 0 {
@@ -2013,6 +2016,9 @@ pub(crate) async fn api_alerts_post(
         Ok(condition) => condition,
         Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
     };
+    if let Err(message) = body.item.validate_for_add() {
+        return (StatusCode::BAD_REQUEST, message).into_response();
+    }
     let added = tokio::task::spawn_blocking({
         let state = Arc::clone(&state);
         let item = body.item.to_ref();
@@ -2091,6 +2097,7 @@ pub(crate) async fn api_alerts_evaluate(
             "fired": run.fired,
             "dispatched": run.dispatched,
             "dispatchFailures": run.dispatch_failures,
+            "firstDispatchError": run.first_dispatch_error,
         }))
         .into_response(),
         Ok(Err(error)) => internal_error("alerts-evaluate", &error),

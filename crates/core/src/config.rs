@@ -104,7 +104,8 @@ pub struct StorageConfig {
     /// Minimum seconds between scheduled online backups; `0` disables them.
     pub backup_secs: u64,
     /// How many recent backup files to keep (the oldest are pruned after
-    /// each backup).
+    /// each backup); `0` keeps every backup, the `0 = forever` reading of
+    /// the other retention knobs.
     pub backup_keep: u32,
     /// How freed database pages are returned to the filesystem after
     /// retention prunes (see [`VacuumPolicy`]).
@@ -714,7 +715,9 @@ impl TrackerConfig {
     /// recipe names a non-positive id or quantity, repeats a reagent,
     /// crafts a pet, or loops back into its own output, `[crafts].min_sale_rate` or `[crafts].ah_cut_percent`
     /// is out of range, the `[catalog]` `source/locale/wowhead_base` are
-    /// invalid, or a target flavor is empty.
+    /// invalid, a target flavor is empty, `[storage].raw_listing_days` is
+    /// zero (it would prune every raw listing daily), or
+    /// `[storage].database` is empty.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.targets.is_empty() {
             return Err(ConfigError("at least one [[targets]] entry is required".into()));
@@ -777,6 +780,20 @@ impl TrackerConfig {
         }
         if self.opportunities.min_samples == 0 {
             return Err(ConfigError("[opportunities].min_samples must be positive".into()));
+        }
+        if self.storage.raw_listing_days == 0 {
+            return Err(ConfigError(
+                "[storage].raw_listing_days must be positive: 0 would prune every raw \
+                 listing, today's included, on every sweep"
+                    .into(),
+            ));
+        }
+        if self.storage.database.trim().is_empty() {
+            return Err(ConfigError(
+                "[storage].database must not be empty: an empty path opens a throwaway \
+                 SQLite database"
+                    .into(),
+            ));
         }
         self.validate_crafts()?;
         self.validate_catalog()?;

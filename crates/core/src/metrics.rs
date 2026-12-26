@@ -1,6 +1,7 @@
 //! Span metric computation — bit-identical to the in-game addon's
-//! `domain/metrics.lua` (golden vectors are asserted in BOTH repos; changing
-//! either side without the other must fail a spec).
+//! `Core/market.lua` (golden vectors are asserted on BOTH sides: the vectors
+//! below and the addon's `spec/golden_spec.lua`; changing either side without
+//! the other must fail a spec).
 
 use std::collections::BTreeMap;
 
@@ -206,8 +207,8 @@ mod tests {
             .expect("data present")
     }
 
-    /// GOLDEN VECTOR V1 — odd sample count. Mirrored in the addon repo's
-    /// `spec/metrics_parity_spec.lua`.
+    /// GOLDEN VECTOR V1 — odd sample count. Mirrored in the addon's
+    /// `spec/golden_spec.lua`.
     #[test]
     fn v1_odd_sample_count() {
         let b = block(&[(100, 10), (200, 20), (300, 30), (400, 40), (500, 50)]);

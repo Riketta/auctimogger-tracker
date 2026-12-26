@@ -283,7 +283,6 @@ impl CraftService {
         let commodity = self.opportunities.market(target, Category::Commodity)?;
         let item = self.opportunities.market(target, Category::Item)?;
         let mut priced: BTreeMap<ItemRef, PricedItem> = BTreeMap::new();
-        let mut outputs: BTreeMap<Category, Vec<ItemRef>> = BTreeMap::new();
         for recipe in recipes {
             let mentioned =
                 std::iter::once(&recipe.item).chain(recipe.reagents.iter().map(|r| &r.item));
@@ -297,9 +296,6 @@ impl CraftService {
                     priced.insert(identity.clone(), PricedItem::unpriced());
                     continue;
                 };
-                if *identity == recipe.item {
-                    outputs.entry(category).or_default().push(identity.clone());
-                }
                 priced.insert(
                     identity.clone(),
                     PricedItem {
@@ -316,6 +312,20 @@ impl CraftService {
             }
         }
         apply_craft_costs(&mut priced, recipes);
+        // Outputs: every recipe's item that has a market, in book order and
+        // once each. Collected after pricing, not inside it — an item the book
+        // both crafts and consumes (a reagent of an earlier recipe) was
+        // already priced when its own recipe came round, and must still count
+        // as an output: its 14-day block is what tells how many it sells a day.
+        let mut outputs: BTreeMap<Category, Vec<ItemRef>> = BTreeMap::new();
+        for recipe in recipes {
+            if let Some(category) = priced.get(&recipe.item).and_then(|entry| entry.category) {
+                let identities = outputs.entry(category).or_default();
+                if !identities.contains(&recipe.item) {
+                    identities.push(recipe.item.clone());
+                }
+            }
+        }
         for (category, identities) in outputs {
             let blocks = self.metrics.blocks(target, &identities, category, Span::D14)?;
             for (identity, block) in identities.iter().zip(blocks.iter().flatten()) {

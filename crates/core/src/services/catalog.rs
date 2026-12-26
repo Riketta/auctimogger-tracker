@@ -137,6 +137,10 @@ pub struct CatalogService {
     catalog: Arc<dyn ItemCatalogRepository>,
     info: Arc<dyn ItemInfoPort>,
     clock: Arc<dyn ClockPort>,
+    /// Whether the configured source can ever fill the item-class column.
+    /// Wowhead alone cannot (see [`Self::without_class_enrichment`]), so a
+    /// class-less row is final there instead of a re-fetch every window.
+    class_enrichable: bool,
     negative: Mutex<NegativeCache>,
     negative_pets: Mutex<NegativeCache>,
     errors: Mutex<NegativeCache>,
@@ -156,11 +160,33 @@ impl CatalogService {
             catalog,
             info,
             clock,
+            class_enrichable: true,
             negative: Mutex::new(NegativeCache::new(NEGATIVE_CACHE_CAP, NEGATIVE_TTL_SECONDS)),
             negative_pets: Mutex::new(NegativeCache::new(NEGATIVE_CACHE_CAP, NEGATIVE_TTL_SECONDS)),
             errors: Mutex::new(NegativeCache::new(NEGATIVE_CACHE_CAP, ERROR_TTL_SECONDS)),
             errors_pets: Mutex::new(NegativeCache::new(NEGATIVE_CACHE_CAP, ERROR_TTL_SECONDS)),
         }
+    }
+
+    /// Whether a stored row is past the enrichment window while still
+    /// missing a field the configured source could fill: sparse rows always,
+    /// and class-less rows unless the source cannot see the class at all —
+    /// a source that never fills a column must not turn every row into a
+    /// re-fetch that cannot change anything.
+    fn needs_refetch(&self, record: &NameRecord) -> bool {
+        let incomplete =
+            record.is_sparse() || (record.item_class.is_none() && self.class_enrichable);
+        incomplete && self.clock.now().saturating_sub(record.fetched_at) > SPARSE_REFRESH_SECONDS
+    }
+
+    /// Marks the item-info source as one that never fills the item-class
+    /// column (Wowhead alone): a class-less row is then final, not a row to
+    /// keep re-fetching. The chain and the Blizzard source enrich, so they
+    /// keep the default.
+    #[must_use]
+    pub fn without_class_enrichment(mut self) -> Self {
+        self.class_enrichable = false;
+        self
     }
 
     /// Returns the catalog record for `(flavor, item_id)`, fetching it from
@@ -186,10 +212,9 @@ impl CatalogService {
             // item-class field — the Blizzard leg's contribution, which a
             // Wowhead-first lookup cannot carry. The window keeps the heal
             // gradual; a class-less row stops re-fetching once the merged
-            // answer fills the class (or the chain runs a single source).
-            let stale = (record.is_sparse() || record.item_class.is_none())
-                && self.clock.now().saturating_sub(record.fetched_at) > SPARSE_REFRESH_SECONDS;
-            if !stale {
+            // answer fills the class, or at once under a source that cannot
+            // fill it (see [`Self::needs_refetch`]).
+            if !self.needs_refetch(record) {
                 return Ok(Some(record.clone()));
             }
         }
@@ -240,9 +265,7 @@ impl CatalogService {
         let Some(record) = self.catalog.by_id(flavor, item_id)? else {
             return Ok(true);
         };
-        let stale = (record.is_sparse() || record.item_class.is_none())
-            && self.clock.now().saturating_sub(record.fetched_at) > SPARSE_REFRESH_SECONDS;
-        Ok(stale)
+        Ok(self.needs_refetch(&record))
     }
 
     /// Whether the catalog already holds `(flavor, species_id)` in the PET
@@ -717,6 +740,55 @@ mod tests {
             Some("Stale Name"),
             "a stored name also survives a source outage"
         );
+    }
+
+    /// A Wowhead-shaped row (name, quality, icon and price, but no class —
+    /// Wowhead never carries it) is past the window and class-less: under a
+    /// source that can fill the class it is stale and re-fetched; under one
+    /// that cannot (`without_class_enrichment`) it is final — never a
+    /// re-fetch that cannot change anything.
+    #[test]
+    fn class_less_rows_are_final_under_a_source_without_class() {
+        let now = 1_000_000 + SPARSE_REFRESH_SECONDS + 1;
+        let wowhead_row = || NameRecord {
+            item_id: 9,
+            name: "Linen Cloth".into(),
+            item_class: None,
+            item_subclass: None,
+            inventory_slot: None,
+            quality: Some("common".into()),
+            icon: Some("inv_fabric_linen".into()),
+            sell_price: Some(12),
+            item_level: None,
+            fetched_at: 1_000_000,
+        };
+        let info = Arc::new(FakeInfo {
+            item: FakeAnswer::Missing,
+            pet: FakeAnswer::Missing,
+            calls: AtomicUsize::new(0),
+        });
+
+        let enriching = Arc::new(FakeCatalog::new());
+        enriching.seed_item("retail", wowhead_row());
+        let enriching =
+            service(enriching, Arc::clone(&info), Arc::new(FakeClock(AtomicI64::new(now))));
+        assert!(
+            enriching.needs_enrichment(&Flavor::default(), 9).expect("needs"),
+            "the default source can fill the class: the row is stale"
+        );
+
+        let wowhead_only = Arc::new(FakeCatalog::new());
+        wowhead_only.seed_item("retail", wowhead_row());
+        let fixed =
+            service(wowhead_only, Arc::clone(&info), Arc::new(FakeClock(AtomicI64::new(now))))
+                .without_class_enrichment();
+        assert!(
+            !fixed.needs_enrichment(&Flavor::default(), 9).expect("needs"),
+            "a source that cannot fill the class never marks the row stale"
+        );
+        let resolved = fixed.ensure(&Flavor::default(), 9).expect("ensure");
+        assert_eq!(resolved.map(|r| r.name).as_deref(), Some("Linen Cloth"));
+        assert_eq!(info.calls(), 0, "neither call reached the source");
     }
 
     /// A fresh (non-sparse) row answers from the catalog without touching

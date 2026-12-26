@@ -78,18 +78,28 @@ impl RecipeReloader {
         if *stamp == Some(current) {
             return Reload::Unchanged;
         }
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) => {
+                // A failed read says nothing about the content — an editor may
+                // hold the file mid-save under its final stamp — so the stamp
+                // stays behind and the next check reads again.
+                let message = format!("{}: {error}", self.path.display());
+                crafts.reload(Err(message.clone()));
+                return Reload::Failed(message);
+            }
+        };
+        // The content is what it is until the file changes: it is stamped
+        // whether it parses or not, so one broken save is reported once.
         *stamp = Some(current);
-        match std::fs::read_to_string(&self.path)
-            .map_err(|e| format!("{}: {e}", self.path.display()))
-            .and_then(|text| {
-                config_file::load_recipe_book(&text).map_err(|error| error.to_string())
-            }) {
+        match config_file::load_recipe_book(&text) {
             Ok(recipes) => {
                 let count = recipes.len();
                 crafts.reload(Ok(recipes));
                 Reload::Reloaded(count)
             }
             Err(error) => {
+                let error = error.to_string();
                 crafts.reload(Err(error.clone()));
                 Reload::Failed(error)
             }
@@ -250,6 +260,11 @@ mod tests {
             crafts.reload_error().unwrap().contains("not an item id"),
             "{:?}",
             crafts.reload_error()
+        );
+        assert_eq!(
+            reloader.check(&crafts),
+            Reload::Unchanged,
+            "the same broken content is reported once per save, not on every view"
         );
 
         // A structural fault (a looping book) is refused the same way.

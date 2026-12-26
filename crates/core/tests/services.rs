@@ -1000,6 +1000,7 @@ fn watchlist_report_joins_blocks_rates_and_trends_positionally() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one scenario told end to end
 fn alert_evaluation_fires_records_cools_down_and_isolates_dispatch() {
     use amtracker_core::{
         domain::{
@@ -1110,6 +1111,8 @@ fn alert_evaluation_fires_records_cools_down_and_isolates_dispatch() {
     assert_eq!(run.fired, 1);
     assert_eq!(run.dispatched, 0);
     assert_eq!(run.dispatch_failures, 1);
+    // The first failure's reason rides back for the caller to log.
+    assert_eq!(run.first_dispatch_error.as_deref(), Some("alert endpoint answered 500"));
     assert_eq!(events.recent(&target, 10).expect("recent").len(), 2);
 
     // A target without rules evaluates to a quiet zero-run.

@@ -2642,6 +2642,52 @@ async fn watchlist_add_rejects_out_of_range_pet_fields() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// The identity guards are the same on both writing paths: an alert rule on
+/// an out-of-range pet field or a non-positive item id is refused with 400
+/// before any `item_ref` row is written for it.
+#[tokio::test]
+async fn alert_add_rejects_out_of_range_identities_like_the_watchlist() {
+    let (state, root) = test_state(None);
+    let router = build_router_arc(Arc::clone(&state));
+    let post = |body: String| {
+        let router = router.clone();
+        async move {
+            router
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/alerts")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .expect("request"),
+                )
+                .await
+                .expect("response")
+                .status()
+        }
+    };
+    let pet = |level: i32| {
+        serde_json::json!({
+            "target": TARGET, "type": "pet", "speciesID": 2546, "level": level,
+            "qualityID": 3, "breedID": 11,
+            "condition": {"type": "price-below", "copper": 100}
+        })
+        .to_string()
+    };
+    assert_eq!(post(pet(99)).await, StatusCode::BAD_REQUEST, "a level-99 pet rule is refused");
+    assert_eq!(post(pet(25)).await, StatusCode::OK, "a valid pet rule is accepted");
+    for item_id in [0, -7] {
+        let item = serde_json::json!({
+            "target": TARGET, "type": "item", "itemID": item_id,
+            "condition": {"type": "price-below", "copper": 100}
+        })
+        .to_string();
+        assert_eq!(post(item).await, StatusCode::BAD_REQUEST, "item id {item_id} is refused");
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// A present-but-unparseable `after_id` is a malformed link: it must 400
 /// instead of silently skipping every same-name row via the `i64::MAX`
 /// tiebreaker.
@@ -3048,6 +3094,29 @@ async fn crafts_page_ranks_efficient_crafts_and_explains_the_rest() {
     assert!(body.contains("the crafted item has no 7-day price"), "{body}");
     assert!(body.contains("no sale evidence for the output yet"), "{body}");
     assert!(body.contains("reagent without a 7-day price: item 2593"), "{body}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An item the book both crafts and consumes is an output all the same:
+/// 2589 is a reagent of the first recipe and the output of the second, and
+/// its 14-day block (two credited sales) still reports how many it sells a
+/// day — the output list is not built from first mentions alone.
+#[tokio::test]
+async fn crafts_api_counts_a_chained_output_as_an_output() {
+    let (state, root) =
+        craft_state_with(vec![recipe(2594, &[(2589, 1)]), recipe(2589, &[(2590, 1)])]);
+    let router = build_router_arc(Arc::clone(&state));
+
+    let (status, body) = get(router, "/api/crafts?target=t1").await;
+    assert_eq!(status, StatusCode::OK);
+    let json: Value = serde_json::from_str(&body).expect("json");
+    let crafts = json["crafts"].as_array().expect("crafts array");
+    let output =
+        crafts.iter().find(|craft| craft["item"]["itemID"] == 2589).expect("the 2589 recipe");
+    assert_eq!(output["saleRate"], 1.0);
+    let sold_per_day = output["unitsSoldPerDay"].as_f64().expect("units sold per day");
+    assert!((sold_per_day - 2.0 / 14.0).abs() < 1e-9, "{sold_per_day}");
 
     std::fs::remove_dir_all(&root).ok();
 }

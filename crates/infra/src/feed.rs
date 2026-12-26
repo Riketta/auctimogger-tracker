@@ -569,7 +569,8 @@ mod twin {
         }
     }
 
-    /// One span block: the seventeen fields of the v3 feed, in its order.
+    /// One span block: the seventeen span fields of the feed v4 contract
+    /// (addon/SPEC.md §5), in their order.
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     pub(super) struct SpanJson {
@@ -774,9 +775,16 @@ impl FeedPublisher for FileFeedPublisher {
             extension(format),
             crate::store::unique_tmp_suffix()
         ));
-        std::fs::write(&tmp, bytes).map_err(|e| StoreError::Backend(format!("feed write: {e}")))?;
-        std::fs::rename(&tmp, &final_path)
-            .map_err(|e| StoreError::Backend(format!("feed rename: {e}")))?;
+        // A failed write or rename would leave the tmp file behind for no one
+        // to clean: it is removed before the error returns, best effort.
+        if let Err(e) = std::fs::write(&tmp, bytes) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(StoreError::Backend(format!("feed write: {e}")));
+        }
+        if let Err(e) = std::fs::rename(&tmp, &final_path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(StoreError::Backend(format!("feed rename: {e}")));
+        }
         let at = now_unix();
         let size = bytes.len() as u64;
         // A poisoned lock means another thread panicked mid-publish; recovering

@@ -20,7 +20,7 @@ token_env = "AMT_API_TOKEN" # unset or empty = mutating endpoints are open (loca
 
 [storage]
 database = "./data/tracker.sqlite3"
-raw_listing_days = 7      # raw listing working set; snapshot metadata live forever
+raw_listing_days = 7      # raw listing working set; snapshot metadata live forever (0 is refused)
 archive_dir = "./data/raw"
 # Freed-space reclamation after retention prunes: "incremental" (default)
 # returns freed pages once ~20% of the file is free; "full" runs a complete
@@ -48,7 +48,7 @@ archive_dir = "./data/raw"
 # the oldest down to backup_keep files.
 # backup_dir = "./data/backups"
 # backup_secs = 86400      # one backup per day; 0 = scheduled backups off
-# backup_keep = 7
+# backup_keep = 7          # newest backups kept; 0 keeps every backup
 
 [metrics]
 spans = ["d1", "d7", "d14", "d30"]

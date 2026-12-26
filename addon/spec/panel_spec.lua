@@ -513,6 +513,25 @@ describe("the options panel", function()
             assert.same({}, registered)
             assert.same({}, categories)
         end)
+
+        it("raises, and leaves nothing behind, where the client cannot register the canvas", function()
+            rawset(_G, "Settings", {
+                RegisterCanvasLayoutCategory = function()
+                    error("no canvas on this client", 0)
+                end,
+                RegisterAddOnCategory = function() end,
+            })
+            assert.has_error(function()
+                options:registerPanel()
+            end, "no canvas on this client")
+            assert.is_nil(options.panel, "a later call builds again; it never answers true unregistered")
+            assert.same({}, categories)
+            -- The client that can register after all: one panel, once.
+            settingsApi()
+            assert.is_true(options:registerPanel())
+            assert.equals(1, #registered)
+            assert.equals(1, #categories)
+        end)
     end)
 
     ------------------------------------------------------------- the controls

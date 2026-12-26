@@ -1192,11 +1192,22 @@ function Options:registerPanel()
         end
     end)
 
-    local category, layout = api.RegisterCanvasLayoutCategory(frame, CATEGORY)
-    if type(layout) == "table" and type(layout.AddAnchorPoint) == "function" then
-        layout:AddAnchorPoint("TOPLEFT", MARGIN, -MARGIN)
+    -- The registration can raise on a client whose Settings API differs from
+    -- the dump's. Then nothing is left behind either: the frame stays ours and
+    -- hidden without its tick, and the next call builds again instead of
+    -- answering true for a panel the Settings UI never received.
+    local registered, problem = pcall(function()
+        local category, layout = api.RegisterCanvasLayoutCategory(frame, CATEGORY)
+        if type(layout) == "table" and type(layout.AddAnchorPoint) == "function" then
+            layout:AddAnchorPoint("TOPLEFT", MARGIN, -MARGIN)
+        end
+        api.RegisterAddOnCategory(category)
+    end)
+    if not registered then
+        frame:SetScript("OnUpdate", nil)
+        self.panel = nil
+        error(problem, 0)
     end
-    api.RegisterAddOnCategory(category)
     return true
 end
 
