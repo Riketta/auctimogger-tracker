@@ -862,7 +862,7 @@ impl SaleCounts {
     #[allow(clippy::cast_precision_loss)] // ledger counts into a display ratio
     pub fn rate(&self) -> Option<f64> {
         let eligible = self.sold.saturating_add(self.expired);
-        (eligible > 0).then(|| self.sold as f64 / eligible as f64)
+        (eligible > 0).then_some(self.sold as f64 / eligible as f64)
     }
 }
 
